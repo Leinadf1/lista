@@ -7,6 +7,7 @@ import crypto from 'crypto';
 const AUTH_SECRET = process.env.AUTH_SECRET || 'CHANGE_ME_IN_VERCEL_ENV';
 const MAX_FAILED = 10;
 const RATE_WINDOW = 300;
+const SESSION_TTL_SECONDS = 48 * 60 * 60; // 48 ore
 
 function hmac(s) { return crypto.createHmac('sha256', AUTH_SECRET).update(String(s)).digest(); }
 function safePasswordCheck(input, list) {
@@ -41,7 +42,7 @@ function parseM3U(content) {
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
-                try { current.drm = JSON.stringify(JSON.parse(val)); } 
+                try { current.drm = JSON.stringify(JSON.parse(val)); }
                 catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
             }
         } else if (line.startsWith('#EXTINF:')) {
@@ -77,7 +78,7 @@ function splitM3UBlocks(content) {
     if (!content) return []; const lines = content.split('\n'); const blocks = []; let current = null;
     for (const line of lines) {
         const trimmed = line.trim(); if (!trimmed || trimmed.startsWith('#EXTM3U')) continue;
-        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; } 
+        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; }
         else if (current) { current.push(trimmed); if (trimmed.startsWith('http')) { blocks.push(current); current = null; } }
     }
     if (current) blocks.push(current); return blocks;
@@ -181,7 +182,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     res.setHeader('Access-Control-Allow-Origin', 'https://listaitnow.vercel.app');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-heartbeat, x-reload');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-reload');
 
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -190,8 +191,10 @@ export default async function handler(req, res) {
     try { const buffers = []; for await (const chunk of req) buffers.push(chunk); body = JSON.parse(Buffer.concat(buffers).toString() || '{}'); } catch { body = {}; }
 
     const psw = String(body.password || '').trim();
-    const sessionId = String(body.sessionId || 'unknown');
+    const deviceId = String(body.deviceId || body.sessionId || '').trim();
+    const action = String(body.action || 'access').trim();
     if (!psw) return res.status(400).json({ error: 'Password mancante' });
+    if (!deviceId) return res.status(400).json({ error: 'Identificativo dispositivo mancante' });
 
     const kv = createClient({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
 
@@ -214,10 +217,48 @@ export default async function handler(req, res) {
         await kv.set(rlKey, String(attempts + 1), { ex: RATE_WINDOW });
         return res.status(401).json({ error: 'Password errata o non autorizzata' });
     }
-    
+
     if (attempts > 0) await kv.del(rlKey);
 
-    let proxyDaUsare = proxyMioUrl; 
+    const phash = sha256hex(psw);
+    const sessionKey = `sess:${phash}`;
+
+    // ============================================================
+    // LOGOUT ESPLICITO: sblocca subito la password per quel deviceId
+    // ============================================================
+    if (action === 'logout') {
+        const currentRaw = await kv.get(sessionKey);
+        let activeDeviceId = null;
+        if (currentRaw && typeof currentRaw === 'object') {
+            activeDeviceId = currentRaw.deviceId || null;
+        } else if (typeof currentRaw === 'string') {
+            try { activeDeviceId = JSON.parse(currentRaw).deviceId || currentRaw; } catch { activeDeviceId = currentRaw; }
+        }
+        if (!activeDeviceId || activeDeviceId === deviceId) {
+            await kv.del(sessionKey);
+        }
+        return res.status(200).json({ status: 'logged_out' });
+    }
+
+    // ============================================================
+    // BLOCCO 1 DISPOSITIVO CON RILASCIO AUTOMATICO DOPO 48 ORE
+    // ============================================================
+    const existingRaw = await kv.get(sessionKey);
+    let existingDeviceId = null;
+    if (existingRaw && typeof existingRaw === 'object') {
+        existingDeviceId = existingRaw.deviceId || null;
+    } else if (typeof existingRaw === 'string') {
+        try { existingDeviceId = JSON.parse(existingRaw).deviceId || existingRaw; } catch { existingDeviceId = existingRaw; }
+    }
+
+    if (existingDeviceId && existingDeviceId !== deviceId) {
+        return res.status(403).json({ error: 'Password in uso su un altro dispositivo. Fai logout lì oppure attendi lo sblocco automatico dopo 48 ore.' });
+    }
+
+    // Assegna o rinnova il blocco su questo dispositivo per 48 ore
+    await kv.set(sessionKey, { deviceId, updatedAt: Date.now() }, { ex: SESSION_TTL_SECONDS });
+
+    let proxyDaUsare = proxyMioUrl;
     if (safePasswordCheck(psw, listaPassSte)) {
         proxyDaUsare = proxySteUrl;
     } else if (safePasswordCheck(psw, listaPassTerzo)) {
@@ -225,37 +266,6 @@ export default async function handler(req, res) {
     }
 
     if (!proxyDaUsare) return res.status(500).json({ error: 'Configurazione proxy mancante' });
-
-    const phash = sha256hex(psw);
-    const sessionKey = `sess:${phash}`;
-
-    // ============================================================
-    // GESTIONE HEARTBEAT E SESSIONE UNIVOCA (PRIMA SESSIONE VINCE)
-    // ============================================================
-    if (req.headers['x-heartbeat'] === 'true') {
-        const activeSessionId = await kv.get(sessionKey);
-
-        if (!activeSessionId) {
-            await kv.set(sessionKey, sessionId, { ex: 30 });
-            return res.status(200).json({ status: 'ok' });
-        }
-
-        if (activeSessionId !== sessionId) {
-            return res.status(401).json({ error: 'Sessione già attiva su un altro dispositivo' });
-        }
-
-        await kv.set(sessionKey, sessionId, { ex: 30 });
-        return res.status(200).json({ status: 'ok' });
-    }
-
-    // Login iniziale o aggiornamento playlist:
-    // Se c'è già una sessione attiva con un ID diverso, blocca il nuovo accesso
-    const existingSessionId = await kv.get(sessionKey);
-    if (existingSessionId && existingSessionId !== sessionId) {
-        return res.status(403).json({ error: 'Sessione già attiva' });
-    }
-
-    await kv.set(sessionKey, sessionId, { ex: 30 });
 
     try {
         const gistBase = process.env.GIST_RAW_URL.replace(/\/[^\/]+$/, '');
@@ -274,10 +284,10 @@ export default async function handler(req, res) {
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
         let daznEventsContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
-        
+
         let daznSwissContent = "", comotvContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_swiss.m3u`)); if (r.ok) { const raw = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); const s = splitByGroup(raw, "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; } } catch (e) {}
-        
+
         let bluesportContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
@@ -305,19 +315,18 @@ export default async function handler(req, res) {
         // ============================================================
         let finalSkyChannels = skyChannels.map(ch => {
             if (isChannelExpired(ch)) {
-                const b1 = findBackupChannel(ch.name, backupChannels); // sky2
+                const b1 = findBackupChannel(ch.name, backupChannels);
                 if (b1 && !isChannelExpired(b1)) return { ...ch, url: b1.url, drm: b1.drm };
 
-                const b3 = findBackupChannel(ch.name, sky3Channels); // sky3
+                const b3 = findBackupChannel(ch.name, sky3Channels);
                 if (b3 && !isChannelExpired(b3)) return { ...ch, url: b3.url, drm: b3.drm };
 
-                const b2 = findBackupChannel(ch.name, baseChannels); // base
+                const b2 = findBackupChannel(ch.name, baseChannels);
                 if (b2 && !isChannelExpired(b2)) return { ...ch, url: b2.url, drm: b2.drm };
             }
             return ch;
         });
 
-        // Aggiunge canali mancanti da sky2 (se scaduti, controlla sky3 e poi base)
         backupChannels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
@@ -337,7 +346,6 @@ export default async function handler(req, res) {
             }
         });
 
-        // Aggiunge canali mancanti da sky3 (se scaduti, controlla base)
         sky3Channels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
