@@ -74,6 +74,25 @@
         }
         #custom-login-btn:hover { background: #123b66; }
         #custom-login-error { color: #ff5555; margin-top: 15px; font-size: 14px; text-align: center; display: none; }
+        #force-unlock-btn {
+            display: none;
+            margin-top: 12px;
+            width: 100%;
+            max-width: 300px;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #f1e05a;
+            background: transparent;
+            color: #f1e05a;
+            font-weight: bold;
+            font-size: 14px;
+            cursor: pointer;
+            transition: 0.2s;
+            font-family: 'Formula1 Display Bold', 'Inter', sans-serif;
+        }
+        #force-unlock-btn:hover {
+            background: rgba(241, 224, 90, 0.12);
+        }
         
         #fullscreen-btn {
             position: fixed;
@@ -598,7 +617,7 @@
         <input type="password" id="custom-login-input" placeholder="Password...">
         <button id="custom-login-btn">Accedi</button>
         <div id="custom-login-error"></div>
-        <button id="force-unlock-btn" style="display:none; margin-top:12px; width:100%; max-width:300px; padding:10px; border-radius:8px; border:1px solid #f1e05a; background:transparent; color:#f1e05a; font-weight:bold; cursor:pointer;">Sblocca password</button>
+        <button id="force-unlock-btn" type="button">Sblocca password</button>
     </div>
 
     <div id="mainBody">
@@ -1366,6 +1385,8 @@ if (document.fonts && document.fonts.load) document.fonts.load('1em "Formula1 Di
 if (document.readyState === 'complete') { checkAccess(); } else { window.addEventListener('load', checkAccess); }
 
 // -------------------- Funzioni di supporto per il player principale --------------------
+const unlockBtn = document.getElementById('force-unlock-btn');
+
 function getExpiryFromUrl(url) {
     let match = url.match(/e~(\d+)/);
     if (match) {
@@ -1419,6 +1440,42 @@ async function logout() {
     window.location.reload();
 }
 
+async function forceUnlockPassword() {
+    const psw = document.getElementById('custom-login-input').value.trim() || localStorage.getItem(AUTH_STORAGE_KEY) || '';
+    const errorDiv = document.getElementById('custom-login-error');
+    if (!psw) {
+        errorDiv.textContent = "Inserisci prima la password per sbloccarla.";
+        errorDiv.style.display = 'block';
+        return;
+    }
+
+    unlockBtn.disabled = true;
+    unlockBtn.textContent = "Sblocco in corso...";
+
+    try {
+        const res = await fetch('/api/get-list', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'force_unlock', password: psw, deviceId: DEVICE_ID })
+        });
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || "Impossibile sbloccare la password");
+        }
+        unlockBtn.style.display = 'none';
+        errorDiv.style.display = 'none';
+        await attemptLogin(psw, false);
+    } catch (e) {
+        errorDiv.textContent = e.message;
+        errorDiv.style.display = 'block';
+    } finally {
+        unlockBtn.disabled = false;
+        unlockBtn.textContent = "Sblocca password";
+    }
+}
+
+unlockBtn.addEventListener('click', forceUnlockPassword);
+
 async function checkAccess() {
     const savedPsw = localStorage.getItem(AUTH_STORAGE_KEY);
     const loadingScreen = document.getElementById('loading-screen');
@@ -1433,11 +1490,13 @@ async function checkAccess() {
                 loadingScreen.style.display = 'none';
                 mainBody.style.display = 'flex';
                 loginOverlay.style.display = 'none';
+                unlockBtn.style.display = 'none';
                 return;
             }
         } catch (err) {
             errorDiv.textContent = err.message || "Password in uso su un altro dispositivo";
             errorDiv.style.display = 'block';
+            unlockBtn.style.display = 'block';
         }
     }
 
@@ -1452,6 +1511,7 @@ async function attemptLogin(psw, isAuto = false) {
 
     if (!isAuto) {
         btn.disabled = true; btn.textContent = "Caricamento..."; errorDiv.style.display = 'none';
+        unlockBtn.style.display = 'none';
         document.getElementById('custom-login-input').blur();
     }
 
@@ -1486,6 +1546,7 @@ async function attemptLogin(psw, isAuto = false) {
         lastM3UData = m3uData;
 
         localStorage.setItem(AUTH_STORAGE_KEY, psw);
+        unlockBtn.style.display = 'none';
 
         if (!isAuto) {
             document.getElementById('custom-login-overlay').style.display = 'none';
@@ -1504,6 +1565,9 @@ async function attemptLogin(psw, isAuto = false) {
         if (isAuto) throw error;
         errorDiv.textContent = error.message;
         errorDiv.style.display = 'block';
+        if (error.message && error.message.toLowerCase().includes('altro dispositivo')) {
+            unlockBtn.style.display = 'block';
+        }
         btn.disabled = false; btn.textContent = "Accedi";
         return false;
     }
