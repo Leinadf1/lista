@@ -24,6 +24,19 @@ function getClientIp(req) {
 }
 
 // ============================================================
+// SESSIONE: lettura normalizzata del record su KV
+// ============================================================
+async function readSession(kv, sessionKey) {
+    const raw = await kv.get(sessionKey);
+    if (!raw) return null;
+    if (typeof raw === 'object') return raw;
+    if (typeof raw === 'string') {
+        try { return JSON.parse(raw); } catch { return { deviceId: raw }; }
+    }
+    return null;
+}
+
+// ============================================================
 // PARSER / BUILDER M3U
 // ============================================================
 function buildM3U(channel) {
@@ -193,6 +206,7 @@ export default async function handler(req, res) {
     const psw = String(body.password || '').trim();
     const deviceId = String(body.deviceId || body.sessionId || '').trim();
     const action = String(body.action || 'access').trim();
+    const clientSessionId = String(body.sessionId || '').trim(); // token di sessione rilasciato dal server
     if (!psw) return res.status(400).json({ error: 'Password mancante' });
     if (!deviceId) return res.status(400).json({ error: 'Identificativo dispositivo mancante' });
 
@@ -227,42 +241,67 @@ export default async function handler(req, res) {
     // LOGOUT ESPLICITO: sblocca subito la password per quel deviceId
     // ============================================================
     if (action === 'logout') {
-        const currentRaw = await kv.get(sessionKey);
-        let activeDeviceId = null;
-        if (currentRaw && typeof currentRaw === 'object') {
-            activeDeviceId = currentRaw.deviceId || null;
-        } else if (typeof currentRaw === 'string') {
-            try { activeDeviceId = JSON.parse(currentRaw).deviceId || currentRaw; } catch { activeDeviceId = currentRaw; }
+        const session = await readSession(kv, sessionKey);
+        // Rifiuta il logout di un client "stantio": se il token non corrisponde
+        // a quello della sessione attiva, il chiamante non è il dispositivo in uso.
+        if (session && session.sessionId && clientSessionId && session.sessionId !== clientSessionId) {
+            return res.status(403).json({ error: 'Sessione non valida' });
         }
-        if (!activeDeviceId || activeDeviceId === deviceId) {
+        if (!session || !session.deviceId || session.deviceId === deviceId) {
             await kv.del(sessionKey);
         }
         return res.status(200).json({ status: 'logged_out' });
     }
     // ============================================================
-    // SBLOCCO MANUALE / FORZATO: libera la password su KV
+    // SBLOCCO MANUALE / FORZATO: libera la password su KV.
+    // La successiva login genererà un NUOVO sessionId, quindi tutti
+    // i vecchi client (con il token vecchio) verranno espulsi al primo heartbeat.
     // ============================================================
     if (action === 'force_unlock') {
         await kv.del(sessionKey);
         return res.status(200).json({ status: 'unlocked' });
     }
     // ============================================================
-    // BLOCCO 1 DISPOSITIVO CON RILASCIO AUTOMATICO DOPO 48 ORE
+    // HEARTBEAT: validazione leggera della sessione, senza riscaricare la lista.
+    // Il client la chiama periodicamente: se la password è stata sbloccata e
+    // ri-effettuata altrove, il token qui non corrisponde e il client viene espulso.
     // ============================================================
-    const existingRaw = await kv.get(sessionKey);
-    let existingDeviceId = null;
-    if (existingRaw && typeof existingRaw === 'object') {
-        existingDeviceId = existingRaw.deviceId || null;
-    } else if (typeof existingRaw === 'string') {
-        try { existingDeviceId = JSON.parse(existingRaw).deviceId || existingRaw; } catch { existingDeviceId = existingRaw; }
+    if (action === 'heartbeat') {
+        const session = await readSession(kv, sessionKey);
+        if (!session) return res.status(403).json({ error: 'Sessione scaduta. Effettua di nuovo il login.' });
+        if (session.deviceId && session.deviceId !== deviceId) {
+            return res.status(403).json({ error: 'Sessione attiva su un altro dispositivo.' });
+        }
+        if (session.sessionId && clientSessionId && session.sessionId !== clientSessionId) {
+            return res.status(403).json({ error: 'Sessione presa in carico su un altro dispositivo.' });
+        }
+        // La sessione è ancora in uso: rinnova la finestra di 48h
+        try { await kv.expire(sessionKey, SESSION_TTL_SECONDS); } catch (e) {}
+        return res.status(200).json({ status: 'ok' });
+    }
+    // ============================================================
+    // UNA SOLA SESSIONE VIVA PER PASSWORD (token + dispositivo)
+    // ============================================================
+    const session = await readSession(kv, sessionKey);
+
+    if (session) {
+        // Un client con un token diverso da quello attivo = vecchia sessione sostituita
+        if (session.sessionId && clientSessionId && session.sessionId !== clientSessionId) {
+            return res.status(403).json({ error: 'Sessione già attiva su un altro dispositivo. Usa "Sblocca password" per riprendere il controllo.' });
+        }
+        // Blocco per dispositivo (fallback per client senza token)
+        if (session.deviceId && session.deviceId !== deviceId) {
+            return res.status(403).json({ error: 'Password in uso su un altro dispositivo. Fai logout lì oppure attendi lo sblocco automatico dopo 48 ore.' });
+        }
     }
 
-    if (existingDeviceId && existingDeviceId !== deviceId) {
-        return res.status(403).json({ error: 'Password in uso su un altro dispositivo. Fai logout lì oppure attendi lo sblocco automatico dopo 48 ore.' });
-    }
+    // Stesso dispositivo che rientra: riusa il token (i tab dello stesso browser restano validi).
+    // Sessione nuova o presa in carico dopo unlock: token NUOVO -> i vecchi client muoiono.
+    const sessionId = (session && session.deviceId === deviceId && session.sessionId)
+        ? session.sessionId
+        : crypto.randomBytes(16).toString('hex');
 
-    // Assegna o rinnova il blocco su questo dispositivo per 48 ore
-    await kv.set(sessionKey, { deviceId, updatedAt: Date.now() }, { ex: SESSION_TTL_SECONDS });
+    await kv.set(sessionKey, { deviceId, sessionId, updatedAt: Date.now() }, { ex: SESSION_TTL_SECONDS });
 
     let proxyDaUsare = proxyMioUrl;
     if (safePasswordCheck(psw, listaPassSte)) {
@@ -383,13 +422,13 @@ export default async function handler(req, res) {
                 let filtered = "#EXTM3U\n" + buildM3U(f1FromSky);
                 const proxied = applyProxy(filtered, proxyDaUsare);
                 const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-                return res.status(200).json({ m3u: encoded });
+                return res.status(200).json({ m3u: encoded, sessionId });
             }
         }
 
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-        return res.status(200).json({ m3u: encoded });
+        return res.status(200).json({ m3u: encoded, sessionId });
 
     } catch (error) {
         console.error(error);
