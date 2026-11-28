@@ -239,7 +239,13 @@ export default async function handler(req, res) {
         }
         return res.status(200).json({ status: 'logged_out' });
     }
-
+    // ============================================================
+    // SBLOCCO MANUALE / FORZATO: libera la password su KV
+    // ============================================================
+    if (action === 'force_unlock') {
+        await kv.del(sessionKey);
+        return res.status(200).json({ status: 'unlocked' });
+    }
     // ============================================================
     // BLOCCO 1 DISPOSITIVO CON RILASCIO AUTOMATICO DOPO 48 ORE
     // ============================================================
