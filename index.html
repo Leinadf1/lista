@@ -703,6 +703,7 @@
 <script type="module">
 const DEVICE_STORAGE_KEY = 'tv_dashboard_device_id';
 const AUTH_STORAGE_KEY = 'tv_dashboard_password';
+const SESSION_STORAGE_KEY = 'tv_dashboard_session_id';
 const FAVORITES_KEY = 'favoriteChannels';
 
 function getOrCreateDeviceId() {
@@ -717,6 +718,7 @@ function getOrCreateDeviceId() {
 const DEVICE_ID = getOrCreateDeviceId();
 
 let passwordGlobale = "";
+let sessionGlobale = localStorage.getItem(SESSION_STORAGE_KEY) || ''; // token di sessione rilasciato dal server
 let lastM3UData = null;
 let favoriteIds = new Set(JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]'));
 let allChannels = [];
@@ -1427,13 +1429,16 @@ function decodeBase64UTF8(base64) {
 
 async function logout() {
     const pswToRelease = passwordGlobale || localStorage.getItem(AUTH_STORAGE_KEY);
+    const sidToRelease = sessionGlobale || localStorage.getItem(SESSION_STORAGE_KEY);
     localStorage.removeItem(AUTH_STORAGE_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    sessionGlobale = '';
     if (pswToRelease) {
         try {
             await fetch('/api/get-list', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'logout', password: pswToRelease, deviceId: DEVICE_ID })
+                body: JSON.stringify({ action: 'logout', password: pswToRelease, deviceId: DEVICE_ID, sessionId: sidToRelease })
             });
         } catch (e) {}
     }
@@ -1522,18 +1527,21 @@ async function attemptLogin(psw, isAuto = false) {
         const response = await fetch("/api/get-list", {
             method: 'POST',
             headers,
-            body: JSON.stringify({ password: psw, deviceId: DEVICE_ID })
+            body: JSON.stringify({ password: psw, deviceId: DEVICE_ID, sessionId: sessionGlobale })
         });
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
             if (response.status === 401) {
                 localStorage.removeItem(AUTH_STORAGE_KEY);
+                localStorage.removeItem(SESSION_STORAGE_KEY);
                 if (isAuto) return false;
                 throw new Error(errorData.error || "Password errata");
             }
             if (response.status === 403) {
                 localStorage.removeItem(AUTH_STORAGE_KEY);
+                localStorage.removeItem(SESSION_STORAGE_KEY);
+                sessionGlobale = '';
                 throw new Error(errorData.error || "Password in uso su un altro dispositivo");
             }
             throw new Error(errorData.error || "Errore di connessione al server");
@@ -1544,6 +1552,12 @@ async function attemptLogin(psw, isAuto = false) {
 
         passwordGlobale = psw;
         lastM3UData = m3uData;
+
+        // Salva il token di sessione rilasciato dal server: serve per l'heartbeat
+        if (data.sessionId) {
+            sessionGlobale = data.sessionId;
+            localStorage.setItem(SESSION_STORAGE_KEY, sessionGlobale);
+        }
 
         localStorage.setItem(AUTH_STORAGE_KEY, psw);
         unlockBtn.style.display = 'none';
@@ -1586,6 +1600,41 @@ document.getElementById('custom-login-input').addEventListener('keypress', (e) =
 });
 document.getElementById('logout-btn').addEventListener('click', logout);
 
+// -------------------- HEARTBEAT SESSIONE --------------------
+// Una sola sessione viva per password: il client si valida periodicamente col server.
+// Se la password viene sbloccata e ri-usata su un altro dispositivo, il token qui non
+// corrisponde più e questo client viene espulso automaticamente.
+let heartbeatInFlight = false;
+let lastHeartbeatAt = 0;
+
+async function heartbeat() {
+    if (!passwordGlobale || heartbeatInFlight) return;
+    const now = Date.now();
+    if (now - lastHeartbeatAt < 30000) return; // anti-raffica (focus + visibilitychange)
+    heartbeatInFlight = true;
+    lastHeartbeatAt = now;
+    try {
+        const res = await fetch('/api/get-list', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'heartbeat', password: passwordGlobale, deviceId: DEVICE_ID, sessionId: sessionGlobale })
+        });
+        if (res.status === 401 || res.status === 403) {
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+            localStorage.removeItem(SESSION_STORAGE_KEY);
+            passwordGlobale = '';
+            sessionGlobale = '';
+            alert('La sessione è stata presa in carico su un altro dispositivo. Effettua di nuovo il login.');
+            window.location.reload();
+        }
+    } catch (e) { /* rete assente: riproverà al prossimo giro */ }
+    finally { heartbeatInFlight = false; }
+}
+
+setInterval(heartbeat, 2 * 60 * 1000);              // ogni 2 minuti
+document.addEventListener('visibilitychange', () => { if (!document.hidden) heartbeat(); });
+window.addEventListener('focus', heartbeat);
+
 async function reloadPlaylist() {
     if (!passwordGlobale) { alert("Sessione scaduta, ricarica la pagina."); return; }
     const btn = document.getElementById('reload-btn');
@@ -1594,12 +1643,13 @@ async function reloadPlaylist() {
         const response = await fetch(`/api/get-list?t=${Date.now()}`, {
             method: 'POST', cache: 'no-store',
             headers: { 'Content-Type': 'application/json', 'x-reload': 'true', 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' },
-            body: JSON.stringify({ password: passwordGlobale, deviceId: DEVICE_ID })
+            body: JSON.stringify({ password: passwordGlobale, deviceId: DEVICE_ID, sessionId: sessionGlobale })
         });
 
         if (response.status === 401 || response.status === 403) {
             alert("Sessione non valida o in uso su un altro dispositivo. Effettua di nuovo il login.");
             localStorage.removeItem(AUTH_STORAGE_KEY);
+            localStorage.removeItem(SESSION_STORAGE_KEY);
             window.location.reload();
             return;
         }
