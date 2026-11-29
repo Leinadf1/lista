@@ -291,7 +291,7 @@ export default async function handler(req, res) {
         // FETCH STEFA-MENNE (solo tramite variabile d'ambiente)
         let dazn1Content = "";
         try { 
-            let stefId = process.env.GISTSTEG_ID;
+            let stefId = process.env.GISTSTEF_ID;
             if (stefId) {
                 if (stefId.includes('gist.github.com')) {
                     const parts = stefId.split('/');
