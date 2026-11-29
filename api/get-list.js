@@ -8,9 +8,6 @@ const AUTH_SECRET = process.env.AUTH_SECRET || 'CHANGE_ME_IN_VERCEL_ENV';
 const MAX_FAILED = 10;
 const RATE_WINDOW = 300;
 
-// Cambia questo valore a ogni deploy su GitHub per far uscire tutti gli utenti attivi
-const SESSION_EPOCH = 'v1-initial';
-
 function hmac(s) { return crypto.createHmac('sha256', AUTH_SECRET).update(String(s)).digest(); }
 function safePasswordCheck(input, list) {
     if (!input || !list || list.length === 0) return false;
@@ -230,7 +227,7 @@ export default async function handler(req, res) {
     if (!proxyDaUsare) return res.status(500).json({ error: 'Configurazione proxy mancante' });
 
     const phash = sha256hex(psw);
-    const sessionKey = `sess:${SESSION_EPOCH}:${phash}`;
+    const sessionKey = `sess:${phash}`;
 
     // ============================================================
     // GESTIONE HEARTBEAT E SESSIONE UNIVOCA (PRIMA SESSIONE VINCE)
@@ -239,7 +236,8 @@ export default async function handler(req, res) {
         const activeSessionId = await kv.get(sessionKey);
 
         if (!activeSessionId) {
-            return res.status(401).json({ error: 'Sessione scaduta o invalidata dal server' });
+            await kv.set(sessionKey, sessionId, { ex: 30 });
+            return res.status(200).json({ status: 'ok' });
         }
 
         if (activeSessionId !== sessionId) {
@@ -383,4 +381,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-        }
+    }
