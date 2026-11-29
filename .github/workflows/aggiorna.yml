@@ -60,16 +60,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GIST_ID: ${{ secrets.GIST_ID }}
           GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
-      - name: Download dazn.m3u from stefa-menne Gist
-        run: |
-         rm -f dazn.m3u
-         HTTP_CODE=$(curl -sS -L -w "%{http_code}" -H "Cache-Control: no-cache" "https://gist.githubusercontent.com/stefa-menne/${{ secrets.GISTSTEF_ID }}/raw/dazn.m3u" -o dazn.m3u)
-         echo "HTTP status: $HTTP_CODE"
-         ls -la dazn.m3u
-         if [ ! -s dazn.m3u ]; then
-          echo "Errore: dazn.m3u scaricato è vuoto o non valido"
-         exit 1
-         fi
 
       # 7. Genera sky3.m3u
       - name: Generate sky3.m3u (workersky3)
@@ -185,13 +175,4 @@ jobs:
           token: ${{ secrets.GIST_TOKEN }}
           gist_id: ${{ secrets.GIST_ID }}
           file_path: z_bluesport.m3u
-          file_type: text
-          
-      - name: Deploy dazn.m3u to Gist
-        continue-on-error: true
-        uses: exuanbo/actions-deploy-gist@v1
-        with:
-          token: ${{ secrets.GIST_TOKEN }}
-          gist_id: ${{ secrets.GIST_ID }}
-          file_path: dazn.m3u
           file_type: text
