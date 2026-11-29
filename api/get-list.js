@@ -288,7 +288,7 @@ export default async function handler(req, res) {
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         let dazn1Content = "";
-        try { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/607a5986fa5ddcf07639b79200a31aa4/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        try { const stefGistId = process.env.GISTSTEF_ID; if (stefGistId) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
         const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
@@ -381,4 +381,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-    }
+}
