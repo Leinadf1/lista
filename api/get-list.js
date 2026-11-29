@@ -444,6 +444,37 @@ export default async function handler(req, res) {
             if (before !== after) console.log('[blocked] rimossi', before - after, 'canali:', BLOCKED_CHANNELS.join(', '));
         }
 
+        // ============================================================
+        // MODALITÀ DEBUG: body.debug === true -> diagnostica dei blocchi
+        // (solo conteggi e presenza env, nessun dato sensibile)
+        // ============================================================
+        if (body.debug === true) {
+            const cnt = s => (String(s || '').match(/#EXTINF/g) || []).length;
+            return res.status(200).json({
+                debug: true,
+                timestamp: new Date().toISOString(),
+                envPresenti: {
+                    GISTSTEF_ID: !!(process.env.GISTSTEF_ID || '').trim(),
+                    DAZN_GIST_ID: !!(process.env.DAZN_GIST_ID || '').trim(),
+                    GIST_RAW_URL: !!process.env.GIST_RAW_URL
+                },
+                blocchi: {
+                    sky: finalSkyChannels.length,
+                    base: cnt(baseContentFiltered),
+                    dazn: cnt(F.dazn),
+                    daznEvents: cnt(F.daznEvents),
+                    daznST_stef: cnt(F.d1ST),
+                    primevideoDE: cnt(F.pvDE),
+                    nerozone: cnt(nerozoneContent),
+                    daznSwiss: cnt(F.swiss),
+                    bluesport: cnt(bluesportContent),
+                    eurosportRsi: cnt(eurosportRsiContent),
+                    comoTV: cnt(F.como),
+                    TOTALE: cnt(finalContent)
+                }
+            });
+        }
+
         const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
         if (f1OnlyPasswords.includes(psw.toLowerCase())) {
             const f1FromSky = finalSkyChannels.find(c => normalizeChannelName(c.name).includes("SPORTF1") || c.name.toUpperCase().includes("SKY SPORT F1"));
