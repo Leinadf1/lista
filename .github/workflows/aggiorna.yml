@@ -184,11 +184,11 @@ jobs:
           file_path: z_bluesport.m3u
           file_type: text
           
-      - name: Deploy dazn1.m3u to Gist
+      - name: Deploy dazn.m3u to Gist
         continue-on-error: true
         uses: exuanbo/actions-deploy-gist@v1
         with:
           token: ${{ secrets.GIST_TOKEN }}
           gist_id: ${{ secrets.GIST_ID }}
-          file_path: dazn1.m3u
+          file_path: dazn.m3u
           file_type: text
