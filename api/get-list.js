@@ -26,30 +26,53 @@ function getClientIp(req) {
 // PARSER / BUILDER M3U
 // ============================================================
 function buildM3U(channel) {
-    let out = '';
-    out += `#EXTINF:-1 tvg-logo="${channel.logo}" group-title="${channel.group_title || 'EUROSPORT'}",${channel.name}\n`;
-    out += `#KODIPROP:inputstream.adaptive.license_key=${channel.drm}\n`;
-    out += channel.url + '\n';
+    // Assicuriamoci che ci siano tutti i campi necessari
+    const name = channel.name || "Unknown";
+    const logo = channel.logo || "";
+    const group = channel.group_title || "DAZN ST"; // Default a DAZN ST se mancante
+    const drm = channel.drm || "{}";
+    const url = channel.url || "";
+    
+    let out = `#EXTINF:-1 tvg-logo="${logo}" group-title="${group}",${name}\n`;
+    if (drm && drm !== "{}") {
+        out += `#KODIPROP:inputstream.adaptive.license_key=${drm}\n`;
+    }
+    out += `${url}\n`;
     return out;
 }
 
 function parseM3U(content) {
+    if (!content) return [];
     const lines = content.split('\n').map(l => l.trim());
     const channels = [];
     let current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "" };
+    
     for (let line of lines) {
+        if (!line) continue;
+        
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
                 try { current.drm = JSON.stringify(JSON.parse(val)); } 
-                catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
+                catch { 
+                    const parts = val.split(':'); 
+                    current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; 
+                }
             }
         } else if (line.startsWith('#EXTINF:')) {
-            const logo = line.match(/tvg-logo="([^"]+)"/i); const group = line.match(/group-title="([^"]+)"/i); const name = line.match(/,(.*)/);
-            if (logo) current.logo = logo[1]; if (group) current.group_title = group[1]; if (name) current.name = name[1].trim();
+            const logo = line.match(/tvg-logo="([^"]+)"/i); 
+            const group = line.match(/group-title="([^"]+)"/i); 
+            const name = line.match(/,(.*)/);
+            
+            if (logo) current.logo = logo[1]; 
+            if (group) current.group_title = group[1]; 
+            if (name) current.name = name[1].trim();
         } else if (line.startsWith('http')) {
             current.url = line;
-            if (current.name && current.url) channels.push({ ...current });
+            if (current.name && current.url) {
+                channels.push({ ...current });
+            }
+            // Reset per il prossimo canale
             current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "" };
         }
     }
@@ -64,10 +87,15 @@ function findBackupChannel(name, backupList) {
     return backupList.find(ch => ch.name.trim().toUpperCase() === searchName) || backupList.find(ch => normalizeChannelName(ch.name) === normSearchName);
 }
 function removeChannelsByName(m3uContent, namesSet) {
+    if (!m3uContent) return "";
     const lines = m3uContent.split('\n'); const result = []; let skip = false;
     for (let line of lines) {
         const trimmed = line.trim();
-        if (trimmed.startsWith('#EXTINF:')) { const nameMatch = trimmed.match(/,(.*)/); const name = nameMatch ? nameMatch[1].trim().toUpperCase() : ''; if (namesSet.has(name)) { skip = true; continue; } }
+        if (trimmed.startsWith('#EXTINF:')) { 
+            const nameMatch = trimmed.match(/,(.*)/); 
+            const name = nameMatch ? nameMatch[1].trim().toUpperCase() : ''; 
+            if (namesSet.has(name)) { skip = true; continue; } 
+        }
         if (skip) { if (trimmed.startsWith('http')) skip = false; continue; }
         result.push(line);
     }
@@ -98,6 +126,7 @@ function applyDazn1LogoOverride(content) { return !content ? content : content.r
 function forceGroupToDaznST(content) {
     if (!content) return "";
     // Sostituisce qualsiasi group-title="..." con group-title="DAZN ST"
+    // Usa il flag globale e case-insensitive
     return content.replace(/group-title="[^"]*"/gi, 'group-title="DAZN ST"');
 }
 
@@ -311,17 +340,29 @@ export default async function handler(req, res) {
         // ============================================================
         let stefam3uContent = "";
         try { 
-            // Recupera l'ID dal secrets STEFGIST_ID
             const stefaGistId = process.env.STEFGIST_ID;
+            console.log("Fetching Stefa Gist with ID:", stefaGistId);
+            
             if (stefaGistId) {
-                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefaGistId}/raw/`)); 
+                const url = `https://gist.githubusercontent.com/stefa-menne/${stefaGistId}/raw/`;
+                console.log("Stefa URL:", url);
+                
+                const r = await fetch(withCacheBust(url)); 
                 if (r.ok) {
                     let raw = await r.text();
+                    console.log("Stefa Raw Length:", raw.length);
+                    
                     // Rimuove l'eventuale header #EXTM3U iniziale
                     raw = raw.replace(/^#EXTM3U\s*\n?/i, '').trim();
+                    
                     // Forza tutti i canali di questa lista ad avere group-title="DAZN ST"
                     stefam3uContent = forceGroupToDaznST(raw);
+                    console.log("Stefa Processed Length:", stefam3uContent.length);
+                } else {
+                    console.error("Failed to fetch Stefa Gist:", r.status, r.statusText);
                 }
+            } else {
+                console.warn("STEFGIST_ID not set in environment variables");
             }
         } catch (e) { 
             console.error("Errore fetch stefam3u Gist:", e); 
@@ -394,8 +435,13 @@ export default async function handler(req, res) {
         // ============================================================
         // AGGIUNTA BLOCCHI FINALI (incluso stefam3uContent)
         // ============================================================
-        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como, stefam3uContent]) {
-            if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
+        // Aggiungiamo stefam3uContent alla fine
+        const allBlocks = [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como, stefam3uContent];
+        
+        for (const blocco of allBlocks) {
+            if (blocco && blocco.trim().length > 0) {
+                finalContent = finalContent.trimEnd() + "\n" + blocco;
+            }
         }
 
         const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
