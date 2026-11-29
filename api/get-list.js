@@ -7,7 +7,6 @@ import crypto from 'crypto';
 const AUTH_SECRET = process.env.AUTH_SECRET || 'CHANGE_ME_IN_VERCEL_ENV';
 const MAX_FAILED = 10;
 const RATE_WINDOW = 300;
-const SESSION_TTL_SECONDS = 48 * 60 * 60; // 48 ore
 
 function hmac(s) { return crypto.createHmac('sha256', AUTH_SECRET).update(String(s)).digest(); }
 function safePasswordCheck(input, list) {
@@ -21,19 +20,6 @@ function getClientIp(req) {
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string') return xff.split(',')[0].trim();
     return req.socket?.remoteAddress || 'unknown';
-}
-
-// ============================================================
-// SESSIONE: lettura normalizzata del record su KV
-// ============================================================
-async function readSession(kv, sessionKey) {
-    const raw = await kv.get(sessionKey);
-    if (!raw) return null;
-    if (typeof raw === 'object') return raw;
-    if (typeof raw === 'string') {
-        try { return JSON.parse(raw); } catch { return { deviceId: raw }; }
-    }
-    return null;
 }
 
 // ============================================================
@@ -55,7 +41,7 @@ function parseM3U(content) {
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
-                try { current.drm = JSON.stringify(JSON.parse(val)); }
+                try { current.drm = JSON.stringify(JSON.parse(val)); } 
                 catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
             }
         } else if (line.startsWith('#EXTINF:')) {
@@ -91,7 +77,7 @@ function splitM3UBlocks(content) {
     if (!content) return []; const lines = content.split('\n'); const blocks = []; let current = null;
     for (const line of lines) {
         const trimmed = line.trim(); if (!trimmed || trimmed.startsWith('#EXTM3U')) continue;
-        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; }
+        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; } 
         else if (current) { current.push(trimmed); if (trimmed.startsWith('http')) { blocks.push(current); current = null; } }
     }
     if (current) blocks.push(current); return blocks;
@@ -195,7 +181,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     res.setHeader('Access-Control-Allow-Origin', 'https://listaitnow.vercel.app');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-reload');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-heartbeat, x-reload');
 
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -204,11 +190,8 @@ export default async function handler(req, res) {
     try { const buffers = []; for await (const chunk of req) buffers.push(chunk); body = JSON.parse(Buffer.concat(buffers).toString() || '{}'); } catch { body = {}; }
 
     const psw = String(body.password || '').trim();
-    const deviceId = String(body.deviceId || body.sessionId || '').trim();
-    const action = String(body.action || 'access').trim();
-    const clientSessionId = String(body.sessionId || '').trim(); // token di sessione rilasciato dal server
+    const sessionId = String(body.sessionId || 'unknown');
     if (!psw) return res.status(400).json({ error: 'Password mancante' });
-    if (!deviceId) return res.status(400).json({ error: 'Identificativo dispositivo mancante' });
 
     const kv = createClient({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
 
@@ -231,79 +214,10 @@ export default async function handler(req, res) {
         await kv.set(rlKey, String(attempts + 1), { ex: RATE_WINDOW });
         return res.status(401).json({ error: 'Password errata o non autorizzata' });
     }
-
+    
     if (attempts > 0) await kv.del(rlKey);
 
-    const phash = sha256hex(psw);
-    const sessionKey = `sess:${phash}`;
-
-    // ============================================================
-    // LOGOUT ESPLICITO: sblocca subito la password per quel deviceId
-    // ============================================================
-    if (action === 'logout') {
-        const session = await readSession(kv, sessionKey);
-        // Rifiuta il logout di un client "stantio": se il token non corrisponde
-        // a quello della sessione attiva, il chiamante non è il dispositivo in uso.
-        if (session && session.sessionId && clientSessionId && session.sessionId !== clientSessionId) {
-            return res.status(403).json({ error: 'Sessione non valida' });
-        }
-        if (!session || !session.deviceId || session.deviceId === deviceId) {
-            await kv.del(sessionKey);
-        }
-        return res.status(200).json({ status: 'logged_out' });
-    }
-    // ============================================================
-    // SBLOCCO MANUALE / FORZATO: libera la password su KV.
-    // La successiva login genererà un NUOVO sessionId, quindi tutti
-    // i vecchi client (con il token vecchio) verranno espulsi al primo heartbeat.
-    // ============================================================
-    if (action === 'force_unlock') {
-        await kv.del(sessionKey);
-        return res.status(200).json({ status: 'unlocked' });
-    }
-    // ============================================================
-    // HEARTBEAT: validazione leggera della sessione, senza riscaricare la lista.
-    // Il client la chiama periodicamente: se la password è stata sbloccata e
-    // ri-effettuata altrove, il token qui non corrisponde e il client viene espulso.
-    // ============================================================
-    if (action === 'heartbeat') {
-        const session = await readSession(kv, sessionKey);
-        if (!session) return res.status(403).json({ error: 'Sessione scaduta. Effettua di nuovo il login.' });
-        if (session.deviceId && session.deviceId !== deviceId) {
-            return res.status(403).json({ error: 'Sessione attiva su un altro dispositivo.' });
-        }
-        if (session.sessionId && clientSessionId && session.sessionId !== clientSessionId) {
-            return res.status(403).json({ error: 'Sessione presa in carico su un altro dispositivo.' });
-        }
-        // La sessione è ancora in uso: rinnova la finestra di 48h
-        try { await kv.expire(sessionKey, SESSION_TTL_SECONDS); } catch (e) {}
-        return res.status(200).json({ status: 'ok' });
-    }
-    // ============================================================
-    // UNA SOLA SESSIONE VIVA PER PASSWORD (token + dispositivo)
-    // ============================================================
-    const session = await readSession(kv, sessionKey);
-
-    if (session) {
-        // Un client con un token diverso da quello attivo = vecchia sessione sostituita
-        if (session.sessionId && clientSessionId && session.sessionId !== clientSessionId) {
-            return res.status(403).json({ error: 'Sessione già attiva su un altro dispositivo. Usa "Sblocca password" per riprendere il controllo.' });
-        }
-        // Blocco per dispositivo (fallback per client senza token)
-        if (session.deviceId && session.deviceId !== deviceId) {
-            return res.status(403).json({ error: 'Password in uso su un altro dispositivo. Fai logout lì oppure attendi lo sblocco automatico dopo 48 ore.' });
-        }
-    }
-
-    // Stesso dispositivo che rientra: riusa il token (i tab dello stesso browser restano validi).
-    // Sessione nuova o presa in carico dopo unlock: token NUOVO -> i vecchi client muoiono.
-    const sessionId = (session && session.deviceId === deviceId && session.sessionId)
-        ? session.sessionId
-        : crypto.randomBytes(16).toString('hex');
-
-    await kv.set(sessionKey, { deviceId, sessionId, updatedAt: Date.now() }, { ex: SESSION_TTL_SECONDS });
-
-    let proxyDaUsare = proxyMioUrl;
+    let proxyDaUsare = proxyMioUrl; 
     if (safePasswordCheck(psw, listaPassSte)) {
         proxyDaUsare = proxySteUrl;
     } else if (safePasswordCheck(psw, listaPassTerzo)) {
@@ -311,6 +225,37 @@ export default async function handler(req, res) {
     }
 
     if (!proxyDaUsare) return res.status(500).json({ error: 'Configurazione proxy mancante' });
+
+    const phash = sha256hex(psw);
+    const sessionKey = `sess:${phash}`;
+
+    // ============================================================
+    // GESTIONE HEARTBEAT E SESSIONE UNIVOCA (PRIMA SESSIONE VINCE)
+    // ============================================================
+    if (req.headers['x-heartbeat'] === 'true') {
+        const activeSessionId = await kv.get(sessionKey);
+
+        if (!activeSessionId) {
+            await kv.set(sessionKey, sessionId, { ex: 30 });
+            return res.status(200).json({ status: 'ok' });
+        }
+
+        if (activeSessionId !== sessionId) {
+            return res.status(401).json({ error: 'Sessione già attiva su un altro dispositivo' });
+        }
+
+        await kv.set(sessionKey, sessionId, { ex: 30 });
+        return res.status(200).json({ status: 'ok' });
+    }
+
+    // Login iniziale o aggiornamento playlist:
+    // Se c'è già una sessione attiva con un ID diverso, blocca il nuovo accesso
+    const existingSessionId = await kv.get(sessionKey);
+    if (existingSessionId && existingSessionId !== sessionId) {
+        return res.status(403).json({ error: 'Sessione già attiva' });
+    }
+
+    await kv.set(sessionKey, sessionId, { ex: 30 });
 
     try {
         const gistBase = process.env.GIST_RAW_URL.replace(/\/[^\/]+$/, '');
@@ -329,10 +274,10 @@ export default async function handler(req, res) {
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
         let daznEventsContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
-
+        
         let daznSwissContent = "", comotvContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_swiss.m3u`)); if (r.ok) { const raw = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); const s = splitByGroup(raw, "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; } } catch (e) {}
-
+        
         let bluesportContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
@@ -360,18 +305,19 @@ export default async function handler(req, res) {
         // ============================================================
         let finalSkyChannels = skyChannels.map(ch => {
             if (isChannelExpired(ch)) {
-                const b1 = findBackupChannel(ch.name, backupChannels);
+                const b1 = findBackupChannel(ch.name, backupChannels); // sky2
                 if (b1 && !isChannelExpired(b1)) return { ...ch, url: b1.url, drm: b1.drm };
 
-                const b3 = findBackupChannel(ch.name, sky3Channels);
+                const b3 = findBackupChannel(ch.name, sky3Channels); // sky3
                 if (b3 && !isChannelExpired(b3)) return { ...ch, url: b3.url, drm: b3.drm };
 
-                const b2 = findBackupChannel(ch.name, baseChannels);
+                const b2 = findBackupChannel(ch.name, baseChannels); // base
                 if (b2 && !isChannelExpired(b2)) return { ...ch, url: b2.url, drm: b2.drm };
             }
             return ch;
         });
 
+        // Aggiunge canali mancanti da sky2 (se scaduti, controlla sky3 e poi base)
         backupChannels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
@@ -391,6 +337,7 @@ export default async function handler(req, res) {
             }
         });
 
+        // Aggiunge canali mancanti da sky3 (se scaduti, controlla base)
         sky3Channels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
@@ -422,16 +369,16 @@ export default async function handler(req, res) {
                 let filtered = "#EXTM3U\n" + buildM3U(f1FromSky);
                 const proxied = applyProxy(filtered, proxyDaUsare);
                 const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-                return res.status(200).json({ m3u: encoded, sessionId });
+                return res.status(200).json({ m3u: encoded });
             }
         }
 
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-        return res.status(200).json({ m3u: encoded, sessionId });
+        return res.status(200).json({ m3u: encoded });
 
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-}
+            }
