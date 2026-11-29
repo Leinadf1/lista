@@ -288,7 +288,7 @@ export default async function handler(req, res) {
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         let dazn1Content = "";
-        try { const id = process.env.STEFGIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${id}/raw/dazn.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        try { const id = process.env.STEFGIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${id}/raw/dazn.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
         const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
