@@ -132,7 +132,7 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 // ============================================================
 // PROXY LOGIC
 // ============================================================
-const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone'];
+const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone', 'dazn st'];
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
 
 function getChannelMeta(extinf) {
@@ -143,14 +143,15 @@ function getChannelMeta(extinf) {
     const gN = group.toLowerCase().replace(/[\s\-_]/g, '');
     const nN = name.toLowerCase().replace(/[\s\-_]/g, '');
     const isDaznNeroZoneCategory = group.toLowerCase().trim() === 'dazn nerozone';
-    return { group, name, gN, nN, isDaznNeroZoneCategory };
+    const isDaznSTCategory = group.toLowerCase().trim() === 'dazn st' || gN === 'daznst';
+    return { group, name, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory };
 }
 
 function shouldProxy(extinf, url) {
-    const { group, gN, nN, isDaznNeroZoneCategory } = getChannelMeta(extinf);
-    if (isDaznNeroZoneCategory) return true;
+    const { group, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory } = getChannelMeta(extinf);
+    if (isDaznNeroZoneCategory || isDaznSTCategory) return true;
 
-    const isDazn1ST = nN === 'dazn1' && (gN === 'st' || gN === 'daznst');
+    const isDazn1ST = nN === 'dazn1' && gN === 'st';
     const isDazn1Lineare = nN === 'dazn1' && gN === 'daznlineari';
     const isDaznSvizzeri = gN.includes('daznsvizzeri');
     const isDaznPrimeVideoDE = gN.includes('daznprimevideode');
@@ -392,8 +393,8 @@ export default async function handler(req, res) {
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
         
-        // Aggiunge i blocchi
-        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como]) {
+        // Aggiunge i blocchi (DAZN ST subito sopra DAZN NeroZone)
+        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, F.d1Rest, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
 
