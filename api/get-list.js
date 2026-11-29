@@ -288,18 +288,30 @@ export default async function handler(req, res) {
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         
+        // FETCH STEFA-MENNE (solo tramite variabile d'ambiente)
         let dazn1Content = "";
-        try { const id = process.env.STEFGIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${id}/raw/dazn.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
+        try { 
+            let stefId = process.env.STEFGIST_ID;
+            if (stefId) {
+                if (stefId.includes('gist.github.com')) {
+                    const parts = stefId.split('/');
+                    stefId = parts[parts.length - 1];
+                }
+                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefId}/raw/dazn.m3u`)); 
+                if (r.ok) {
+                    dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
+                }
+            }
+        } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
 
-        // RIMOSSO IL FORZATORE DI CATEGORIE SU DAZN1 CONTENT (STEFA)
         const F = {
             dazn: applyDazn1LogoOverride(daznContent), 
             daznEvents: applyDazn1LogoOverride(daznEventsContent), 
-            d1ST: "", // Lasciato vuoto
-            d1Ev: "", // Lasciato vuoto
-            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutto il contenuto stefa va qui
+            d1ST: "", 
+            d1Ev: "", 
+            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutti i canali di Stefa inseriti qui in blocco
             pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
             pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
             swiss: applyDazn1LogoOverride(daznSwissContent), 
@@ -365,7 +377,7 @@ export default async function handler(req, res) {
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
         
-        // Aggiunge i blocchi. F.d1Rest ora contiene tutti i canali di stefa-menne
+        // Aggiunge i blocchi
         for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
