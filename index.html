@@ -74,25 +74,6 @@
         }
         #custom-login-btn:hover { background: #123b66; }
         #custom-login-error { color: #ff5555; margin-top: 15px; font-size: 14px; text-align: center; display: none; }
-        #force-unlock-btn {
-            display: none;
-            margin-top: 12px;
-            width: 100%;
-            max-width: 300px;
-            padding: 10px;
-            border-radius: 8px;
-            border: 1px solid #f1e05a;
-            background: transparent;
-            color: #f1e05a;
-            font-weight: bold;
-            font-size: 14px;
-            cursor: pointer;
-            transition: 0.2s;
-            font-family: 'Formula1 Display Bold', 'Inter', sans-serif;
-        }
-        #force-unlock-btn:hover {
-            background: rgba(241, 224, 90, 0.12);
-        }
         
         #fullscreen-btn {
             position: fixed;
@@ -617,7 +598,6 @@
         <input type="password" id="custom-login-input" placeholder="Password...">
         <button id="custom-login-btn">Accedi</button>
         <div id="custom-login-error"></div>
-        <button id="force-unlock-btn" type="button">Sblocca password</button>
     </div>
 
     <div id="mainBody">
@@ -701,28 +681,36 @@
     </div> <!-- Fine mainBody -->
 
 <script type="module">
-const DEVICE_STORAGE_KEY = 'tv_dashboard_device_id';
-const AUTH_STORAGE_KEY = 'tv_dashboard_password';
-const SESSION_STORAGE_KEY = 'tv_dashboard_session_id';
-const FAVORITES_KEY = 'favoriteChannels';
-
-function getOrCreateDeviceId() {
-    let id = localStorage.getItem(DEVICE_STORAGE_KEY);
-    if (!id) {
-        id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
-        localStorage.setItem(DEVICE_STORAGE_KEY, id);
-    }
-    return id;
-}
-
-const DEVICE_ID = getOrCreateDeviceId();
+// Genera un ID univoco per questa specifica scheda
+const SESSION_ID = Date.now().toString() + Math.random().toString(36).slice(2);
+const SESSION_ALERT_KEY = 'tv_dashboard_session_alert';
 
 let passwordGlobale = "";
-let sessionGlobale = localStorage.getItem(SESSION_STORAGE_KEY) || ''; // token di sessione rilasciato dal server
+let heartbeatInterval;
 let lastM3UData = null;
+const FAVORITES_KEY = 'favoriteChannels';
+const AUTH_STORAGE_KEY = 'tv_dashboard_password';
 let favoriteIds = new Set(JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]'));
 let allChannels = [];
 let tvChannelListAll = [];
+
+// --- SINCRONIZZAZIONE SCHEDE (Stesso Browser) ---
+// La scheda già attiva rimane aperta; se un'altra scheda rileva la sessione occupata, mostra l'avviso
+window.addEventListener('storage', (e) => {
+    if (e.key === SESSION_ALERT_KEY) {
+        const data = JSON.parse(e.newValue || '{}');
+        if (data.tabId && data.tabId !== SESSION_ID && data.type === 'session_busy') {
+            const errorDiv = document.getElementById('custom-login-error');
+            const btn = document.getElementById('custom-login-btn');
+            if (errorDiv && document.getElementById('custom-login-overlay').style.display !== 'none') {
+                errorDiv.textContent = "Sessione già attiva";
+                errorDiv.style.display = 'block';
+                btn.disabled = false;
+                btn.textContent = "Accedi";
+            }
+        }
+    }
+});
 
 const IFRAME_GROUPS = ['PRIME VIDEO', 'DAZN PRIMEVIDEO DE'];
 
@@ -1387,7 +1375,33 @@ if (document.fonts && document.fonts.load) document.fonts.load('1em "Formula1 Di
 if (document.readyState === 'complete') { checkAccess(); } else { window.addEventListener('load', checkAccess); }
 
 // -------------------- Funzioni di supporto per il player principale --------------------
-const unlockBtn = document.getElementById('force-unlock-btn');
+async function doHeartbeat(password) {
+    try {
+        const res = await fetch("/api/get-list", { 
+            method: 'POST', 
+            headers: { 'Content-Type': 'application/json', 'x-heartbeat': 'true' }, 
+            body: JSON.stringify({ password: password, sessionId: SESSION_ID }) 
+        });
+        if (res.status === 401) {
+            alert("La tua sessione non è più attiva.");
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+            if (heartbeatInterval) clearInterval(heartbeatInterval);
+            window.location.reload();
+        }
+    } catch (e) { console.warn("Sessione persa"); }
+}
+
+function startHeartbeat(password) {
+    if (heartbeatInterval) clearInterval(heartbeatInterval);
+    doHeartbeat(password); 
+    heartbeatInterval = setInterval(() => doHeartbeat(password), 15000);
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && passwordGlobale) {
+        doHeartbeat(passwordGlobale); 
+    }
+});
 
 function getExpiryFromUrl(url) {
     let match = url.match(/e~(\d+)/);
@@ -1427,59 +1441,11 @@ function decodeBase64UTF8(base64) {
     return new TextDecoder('utf-8').decode(bytes);
 }
 
-async function logout() {
-    const pswToRelease = passwordGlobale || localStorage.getItem(AUTH_STORAGE_KEY);
-    const sidToRelease = sessionGlobale || localStorage.getItem(SESSION_STORAGE_KEY);
+function logout() {
     localStorage.removeItem(AUTH_STORAGE_KEY);
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-    sessionGlobale = '';
-    if (pswToRelease) {
-        try {
-            await fetch('/api/get-list', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'logout', password: pswToRelease, deviceId: DEVICE_ID, sessionId: sidToRelease })
-            });
-        } catch (e) {}
-    }
-    window.location.reload();
+    if (heartbeatInterval) clearInterval(heartbeatInterval);
+    window.location.reload(); 
 }
-
-async function forceUnlockPassword() {
-    const psw = document.getElementById('custom-login-input').value.trim() || localStorage.getItem(AUTH_STORAGE_KEY) || '';
-    const errorDiv = document.getElementById('custom-login-error');
-    if (!psw) {
-        errorDiv.textContent = "Inserisci prima la password per sbloccarla.";
-        errorDiv.style.display = 'block';
-        return;
-    }
-
-    unlockBtn.disabled = true;
-    unlockBtn.textContent = "Sblocco in corso...";
-
-    try {
-        const res = await fetch('/api/get-list', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'force_unlock', password: psw, deviceId: DEVICE_ID })
-        });
-        if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
-            throw new Error(errData.error || "Impossibile sbloccare la password");
-        }
-        unlockBtn.style.display = 'none';
-        errorDiv.style.display = 'none';
-        await attemptLogin(psw, false);
-    } catch (e) {
-        errorDiv.textContent = e.message;
-        errorDiv.style.display = 'block';
-    } finally {
-        unlockBtn.disabled = false;
-        unlockBtn.textContent = "Sblocca password";
-    }
-}
-
-unlockBtn.addEventListener('click', forceUnlockPassword);
 
 async function checkAccess() {
     const savedPsw = localStorage.getItem(AUTH_STORAGE_KEY);
@@ -1495,13 +1461,11 @@ async function checkAccess() {
                 loadingScreen.style.display = 'none';
                 mainBody.style.display = 'flex';
                 loginOverlay.style.display = 'none';
-                unlockBtn.style.display = 'none';
                 return;
             }
         } catch (err) {
-            errorDiv.textContent = err.message || "Password in uso su un altro dispositivo";
+            errorDiv.textContent = err.message || "Sessione già attiva";
             errorDiv.style.display = 'block';
-            unlockBtn.style.display = 'block';
         }
     }
 
@@ -1516,7 +1480,6 @@ async function attemptLogin(psw, isAuto = false) {
 
     if (!isAuto) {
         btn.disabled = true; btn.textContent = "Caricamento..."; errorDiv.style.display = 'none';
-        unlockBtn.style.display = 'none';
         document.getElementById('custom-login-input').blur();
     }
 
@@ -1527,61 +1490,50 @@ async function attemptLogin(psw, isAuto = false) {
         const response = await fetch("/api/get-list", {
             method: 'POST',
             headers,
-            body: JSON.stringify({ password: psw, deviceId: DEVICE_ID, sessionId: sessionGlobale })
+            body: JSON.stringify({ password: psw, sessionId: SESSION_ID })
         });
-
+        
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
             if (response.status === 401) {
                 localStorage.removeItem(AUTH_STORAGE_KEY);
-                localStorage.removeItem(SESSION_STORAGE_KEY);
                 if (isAuto) return false;
                 throw new Error(errorData.error || "Password errata");
             }
             if (response.status === 403) {
                 localStorage.removeItem(AUTH_STORAGE_KEY);
-                localStorage.removeItem(SESSION_STORAGE_KEY);
-                sessionGlobale = '';
-                throw new Error(errorData.error || "Password in uso su un altro dispositivo");
+                localStorage.setItem(SESSION_ALERT_KEY, JSON.stringify({ tabId: SESSION_ID, type: 'session_busy', time: Date.now() }));
+                throw new Error(errorData.error || "Sessione già attiva");
             }
             throw new Error(errorData.error || "Errore di connessione al server");
         }
-
+        
         const data = await response.json();
         const m3uData = decodeBase64UTF8(data.m3u);
-
+        
         passwordGlobale = psw;
         lastM3UData = m3uData;
-
-        // Salva il token di sessione rilasciato dal server: serve per l'heartbeat
-        if (data.sessionId) {
-            sessionGlobale = data.sessionId;
-            localStorage.setItem(SESSION_STORAGE_KEY, sessionGlobale);
-        }
-
+        
         localStorage.setItem(AUTH_STORAGE_KEY, psw);
-        unlockBtn.style.display = 'none';
 
         if (!isAuto) {
             document.getElementById('custom-login-overlay').style.display = 'none';
             document.getElementById('mainBody').style.display = "flex";
         }
-
+        
+        startHeartbeat(psw);
         loadEPG();
         init(m3uData);
 
         const isTV = /Android TV|SmartTV|WebTV|Tizen|LGTV|Viera|BRAVIA|Fire TV|Roku|AppleTV/i.test(navigator.userAgent);
         if (isTV) { isAutoEnter = true; setTimeout(() => { if (!tvModeActive) enterTvMode(); }, 5000); }
-
+        
         return true;
 
     } catch (error) {
         if (isAuto) throw error;
         errorDiv.textContent = error.message;
         errorDiv.style.display = 'block';
-        if (error.message && error.message.toLowerCase().includes('altro dispositivo')) {
-            unlockBtn.style.display = 'block';
-        }
         btn.disabled = false; btn.textContent = "Accedi";
         return false;
     }
@@ -1600,41 +1552,6 @@ document.getElementById('custom-login-input').addEventListener('keypress', (e) =
 });
 document.getElementById('logout-btn').addEventListener('click', logout);
 
-// -------------------- HEARTBEAT SESSIONE --------------------
-// Una sola sessione viva per password: il client si valida periodicamente col server.
-// Se la password viene sbloccata e ri-usata su un altro dispositivo, il token qui non
-// corrisponde più e questo client viene espulso automaticamente.
-let heartbeatInFlight = false;
-let lastHeartbeatAt = 0;
-
-async function heartbeat() {
-    if (!passwordGlobale || heartbeatInFlight) return;
-    const now = Date.now();
-    if (now - lastHeartbeatAt < 30000) return; // anti-raffica (focus + visibilitychange)
-    heartbeatInFlight = true;
-    lastHeartbeatAt = now;
-    try {
-        const res = await fetch('/api/get-list', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'heartbeat', password: passwordGlobale, deviceId: DEVICE_ID, sessionId: sessionGlobale })
-        });
-        if (res.status === 401 || res.status === 403) {
-            localStorage.removeItem(AUTH_STORAGE_KEY);
-            localStorage.removeItem(SESSION_STORAGE_KEY);
-            passwordGlobale = '';
-            sessionGlobale = '';
-            alert('La sessione è stata presa in carico su un altro dispositivo. Effettua di nuovo il login.');
-            window.location.reload();
-        }
-    } catch (e) { /* rete assente: riproverà al prossimo giro */ }
-    finally { heartbeatInFlight = false; }
-}
-
-setInterval(heartbeat, 2 * 60 * 1000);              // ogni 2 minuti
-document.addEventListener('visibilitychange', () => { if (!document.hidden) heartbeat(); });
-window.addEventListener('focus', heartbeat);
-
 async function reloadPlaylist() {
     if (!passwordGlobale) { alert("Sessione scaduta, ricarica la pagina."); return; }
     const btn = document.getElementById('reload-btn');
@@ -1643,17 +1560,15 @@ async function reloadPlaylist() {
         const response = await fetch(`/api/get-list?t=${Date.now()}`, {
             method: 'POST', cache: 'no-store',
             headers: { 'Content-Type': 'application/json', 'x-reload': 'true', 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' },
-            body: JSON.stringify({ password: passwordGlobale, deviceId: DEVICE_ID, sessionId: sessionGlobale })
+            body: JSON.stringify({ password: passwordGlobale, sessionId: SESSION_ID })
         });
-
+        
         if (response.status === 401 || response.status === 403) {
-            alert("Sessione non valida o in uso su un altro dispositivo. Effettua di nuovo il login.");
-            localStorage.removeItem(AUTH_STORAGE_KEY);
-            localStorage.removeItem(SESSION_STORAGE_KEY);
-            window.location.reload();
+            alert("Sessione già attiva o non valida. Effettua di nuovo il login.");
+            logout();
             return;
         }
-
+        
         if (!response.ok) { const errorData = await response.json().catch(() => ({})); alert(errorData.error || "Errore nel recupero della playlist"); return; }
         const data = await response.json();
         const m3uData = decodeBase64UTF8(data.m3u);
@@ -1693,7 +1608,7 @@ async function init(m3uContent) {
         card.dataset.id = ch.id;
         const isFav = favoriteIds.has(ch.id);
         card.innerHTML = `<span class="fav-heart ${isFav ? 'active' : ''}">${heartSVG()}</span><div class="logo-box"><img src="${ch.logo}" onerror="this.style.display='none'"></div><div class="info-box"><div class="name">${ch.name}</div></div>`;
-
+        
         card.querySelector('.fav-heart').addEventListener('click', (e) => {
             e.stopPropagation();
             if (favoriteIds.has(ch.id)) favoriteIds.delete(ch.id); else favoriteIds.add(ch.id);
@@ -1766,9 +1681,9 @@ async function init(m3uContent) {
         line = line.trim();
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
-            try { currentChannel.drm = JSON.parse(val); }
+            try { currentChannel.drm = JSON.parse(val); } 
             catch (e) { const parts = val.split(':'); if (parts.length === 2) currentChannel.drm[parts[0].toLowerCase()] = parts[1].toLowerCase(); }
-        }
+        } 
         else if (line.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) {
             const val = line.split('=')[1];
             if (val) { const pairs = val.split('&'); pairs.forEach(pair => { const [hk, hv] = pair.split('='); if (hk && hv) currentChannel.streamHeaders[hk.trim()] = hv.trim(); }); }
@@ -1782,14 +1697,14 @@ async function init(m3uContent) {
             if (currentChannel.name && normalizeName(currentChannel.name) === 'skyunoplus') currentChannel.tvgId = 'Sky.Uno.+..it';
             if (currentChannel.name && normalizeName(currentChannel.name) === 'skyuno') currentChannel.tvgId = 'Sky.Uno.it';
             if (currentChannel.name && normalizeName(currentChannel.name) === 'skycinemastories') currentChannel.tvgId = 'Sky.Cinema.Due.it';
-        }
+        } 
         else if (line.startsWith('http')) {
             currentChannel.url = line;
             currentChannel.expiry = getExpiryFromUrl(line);
             currentChannel.id = `${currentChannel.name}|${currentChannel.group}|${currentChannel.url}`;
-
+            
             allChannels.push({ ...currentChannel });
-
+            
             const catName = (currentChannel.group || "LISTA").toUpperCase().trim();
             let gridId = `grid-${catName.replace(/[^a-z0-9]/gi, '-')}`;
             let grid = document.getElementById(gridId);
@@ -1807,11 +1722,11 @@ async function init(m3uContent) {
     countHeader.innerText = loadedCount + " CANALI";
     renderFavorites();
     sortCategories();
-
+    
     const searchInput = document.getElementById('search-input');
     const newSearchInput = searchInput.cloneNode(true);
     searchInput.parentNode.replaceChild(newSearchInput, searchInput);
-
+    
     newSearchInput.addEventListener('input', () => {
         const query = newSearchInput.value.toLowerCase().trim();
         const categories = document.querySelectorAll('.category-container');
