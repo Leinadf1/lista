@@ -1,6 +1,13 @@
 import { createClient } from '@vercel/kv';
 import crypto from 'crypto';
 
+// Cambia a ogni nuovo deploy su GitHub (usa env se presente, altrimenti timestamp di boot)
+const DEPLOY_EPOCH = String(
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.VERCEL_DEPLOYMENT_ID ||
+    Date.now()
+);
+
 // ============================================================
 // SICUREZZA
 // ============================================================
@@ -227,7 +234,8 @@ export default async function handler(req, res) {
     if (!proxyDaUsare) return res.status(500).json({ error: 'Configurazione proxy mancante' });
 
     const phash = sha256hex(psw);
-    const sessionKey = `sess:${phash}`;
+    // Chiave legata a DEPLOY_EPOCH: a ogni nuovo deploy su GitHub le vecchie sessioni vengono invalidate
+    const sessionKey = `sess:${DEPLOY_EPOCH}:${phash}`;
 
     // ============================================================
     // GESTIONE HEARTBEAT E SESSIONE UNIVOCA (PRIMA SESSIONE VINCE)
