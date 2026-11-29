@@ -287,17 +287,23 @@ export default async function handler(req, res) {
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        
         let dazn1Content = "";
         try { const id = process.env.STEFGIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${id}/raw/dazn.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
-        const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
-        const dazn1SplitEventi = splitByGroup(dazn1SplitST.others, "DAZN Eventi");
 
+        // RIMOSSO IL FORZATORE DI CATEGORIE SU DAZN1 CONTENT (STEFA)
         const F = {
-            dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: applyDazn1LogoOverride(dazn1SplitST.matching),
-            d1Ev: applyDazn1LogoOverride(dazn1SplitEventi.matching), d1Rest: applyDazn1LogoOverride(dazn1SplitEventi.others), pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(primevideoSplit.others), swiss: applyDazn1LogoOverride(daznSwissContent), como: applyDazn1LogoOverride(comotvContent)
+            dazn: applyDazn1LogoOverride(daznContent), 
+            daznEvents: applyDazn1LogoOverride(daznEventsContent), 
+            d1ST: "", // Lasciato vuoto
+            d1Ev: "", // Lasciato vuoto
+            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutto il contenuto stefa va qui
+            pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
+            pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
+            swiss: applyDazn1LogoOverride(daznSwissContent), 
+            como: applyDazn1LogoOverride(comotvContent)
         };
 
         // ============================================================
@@ -358,6 +364,8 @@ export default async function handler(req, res) {
         let finalContent = "#EXTM3U\n";
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
+        
+        // Aggiunge i blocchi. F.d1Rest ora contiene tutti i canali di stefa-menne
         for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
