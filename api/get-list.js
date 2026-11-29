@@ -1,4 +1,4 @@
-mport crypto from 'crypto';
+import crypto from 'crypto';
 
 // ============================================================
 // CONFIG: fail-fast. Se manca una variabile essenziale, la funzione
