@@ -88,6 +88,20 @@ function splitByGroup(content, groupName) {
     const blocks = splitM3UBlocks(content);
     return { matching: blocksToContent(blocks.filter(b => getBlockGroup(b) === groupName)), others: blocksToContent(blocks.filter(b => getBlockGroup(b) !== groupName)) };
 }
+function forceGroupTitle(content, targetGroup) {
+    if (!content || !targetGroup) return content;
+    return content.split('\n').map(line => {
+        if (!line.trim().startsWith('#EXTINF:')) return line;
+        if (/group-title="[^"]*"/i.test(line)) {
+            return line.replace(/group-title="[^"]*"/i, `group-title="${targetGroup}"`);
+        }
+        const commaIdx = line.indexOf(',');
+        if (commaIdx !== -1) {
+            return `${line.slice(0, commaIdx)} group-title="${targetGroup}"${line.slice(commaIdx)}`;
+        }
+        return `${line} group-title="${targetGroup}"`;
+    }).join('\n');
+}
 function withCacheBust(url) { const sep = url.includes('?') ? '&' : '?'; return `${url}${sep}t=${Date.now()}&r=${Math.random().toString(36).slice(2)}`; }
 const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
@@ -300,6 +314,7 @@ export default async function handler(req, res) {
                 const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefId}/raw/dazn.m3u`)); 
                 if (r.ok) {
                     dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
+                    dazn1Content = forceGroupTitle(dazn1Content, "DAZN ST");
                 }
             }
         } catch (e) {}
@@ -311,7 +326,7 @@ export default async function handler(req, res) {
             daznEvents: applyDazn1LogoOverride(daznEventsContent), 
             d1ST: "", 
             d1Ev: "", 
-            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutti i canali di Stefa inseriti qui in blocco
+            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutti i canali di Stefa inseriti qui in blocco con group-title="DAZN ST"
             pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
             pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
             swiss: applyDazn1LogoOverride(daznSwissContent), 
