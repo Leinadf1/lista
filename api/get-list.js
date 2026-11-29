@@ -41,7 +41,7 @@ function parseM3U(content) {
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
-                try { current.drm = JSON.stringify(JSON.parse(val)); }
+                try { current.drm = JSON.stringify(JSON.parse(val)); } 
                 catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
             }
         } else if (line.startsWith('#EXTINF:')) {
@@ -73,36 +73,11 @@ function removeChannelsByName(m3uContent, namesSet) {
     }
     return result.join('\n');
 }
-
-// ============================================================
-// CANALI BLOCCATI: rimossi dalla lista finale prima dell'invio
-// Estendibile via env BLOCKED_CHANNELS="nome1,nome2" (separati da virgola)
-// Il confronto usa normalizeChannelName, quindi "Sky Cinema Illumination HD"
-// e varianti simili vengono rimosse lo stesso.
-// ============================================================
-const BLOCKED_CHANNELS = (process.env.BLOCKED_CHANNELS || 'SKY CINEMA ILLUMINATION')
-    .split(',').map(p => p.trim()).filter(p => p !== '');
-function removeChannelsByNormalized(m3uContent, normSet) {
-    if (!m3uContent || !normSet || normSet.size === 0) return m3uContent;
-    const lines = m3uContent.split('\n'); const result = []; let skip = false;
-    for (let line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('#EXTINF:')) {
-            const m = trimmed.match(/,(.*)/);
-            const norm = normalizeChannelName(m ? m[1] : '');
-            skip = normSet.has(norm);
-        }
-        if (skip) { if (trimmed.startsWith('http')) skip = false; continue; }
-        result.push(line);
-    }
-    return result.join('\n');
-}
-
 function splitM3UBlocks(content) {
     if (!content) return []; const lines = content.split('\n'); const blocks = []; let current = null;
     for (const line of lines) {
         const trimmed = line.trim(); if (!trimmed || trimmed.startsWith('#EXTM3U')) continue;
-        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; }
+        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; } 
         else if (current) { current.push(trimmed); if (trimmed.startsWith('http')) { blocks.push(current); current = null; } }
     }
     if (current) blocks.push(current); return blocks;
@@ -116,19 +91,14 @@ function splitByGroup(content, groupName) {
 function withCacheBust(url) { const sep = url.includes('?') ? '&' : '?'; return `${url}${sep}t=${Date.now()}&r=${Math.random().toString(36).slice(2)}`; }
 const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
-function forceGroupDaznST(content) {
-    if (!content) return content;
-    return content.split('\n').map(line => {
-        if (!line.trim().startsWith('#EXTINF:')) return line;
-        if (/group-title="[^"]*"/i.test(line)) {
-            return line.replace(/group-title="[^"]*"/i, 'group-title="DAZN ST"');
-        }
-        const commaIdx = line.indexOf(',');
-        if (commaIdx !== -1) {
-            return `${line.slice(0, commaIdx)} group-title="DAZN ST"${line.slice(commaIdx)}`;
-        }
-        return `${line} group-title="DAZN ST"`;
-    }).join('\n');
+
+// ============================================================
+// HELPER: FORZA TUTTI I CANALI DI UNA LISTA NEL GRUPPO "DAZN ST"
+// ============================================================
+function forceGroupToDaznST(content) {
+    if (!content) return "";
+    // Sostituisce qualsiasi group-title="..." con group-title="DAZN ST"
+    return content.replace(/group-title="[^"]*"/gi, 'group-title="DAZN ST"');
 }
 
 // ============================================================
@@ -157,7 +127,7 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 // ============================================================
 // PROXY LOGIC
 // ============================================================
-const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'nerozone', 'dazn nerozone'];
+const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone'];
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
 
 function getChannelMeta(extinf) {
@@ -253,10 +223,10 @@ export default async function handler(req, res) {
         await kv.set(rlKey, String(attempts + 1), { ex: RATE_WINDOW });
         return res.status(401).json({ error: 'Password errata o non autorizzata' });
     }
-
+    
     if (attempts > 0) await kv.del(rlKey);
 
-    let proxyDaUsare = proxyMioUrl;
+    let proxyDaUsare = proxyMioUrl; 
     if (safePasswordCheck(psw, listaPassSte)) {
         proxyDaUsare = proxySteUrl;
     } else if (safePasswordCheck(psw, listaPassTerzo)) {
@@ -304,71 +274,73 @@ export default async function handler(req, res) {
 
         let skyChannels = [];
         try { const r = await fetch(withCacheBust(`${gistBase}/sky.m3u`)); if (r.ok) skyChannels = parseM3U(await r.text()); } catch (e) {}
+        
         let backupChannels = [];
         try { const r = await fetch(withCacheBust(`${gistBase}/sky2.m3u`)); if (r.ok) backupChannels = parseM3U(await r.text()); } catch (e) {}
+        
         let sky3Channels = [];
         try { const r = await fetch(withCacheBust(`${gistBase}/sky3.m3u`)); if (r.ok) sky3Channels = parseM3U(await r.text()); } catch (e) {}
 
         let daznContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
+        
         let daznEventsContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
-
+        
         let daznSwissContent = "", comotvContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_swiss.m3u`)); if (r.ok) { const raw = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); const s = splitByGroup(raw, "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; } } catch (e) {}
-
+        
         let bluesportContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
+        
         let primevideoContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_primevideo.m3u`)); if (r.ok) primevideoContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        
         let nerozoneContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        
+        let dazn1Content = "";
+        try { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/607a5986fa5ddcf07639b79200a31aa4/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
 
         // ============================================================
-        // GIST STEF (DAZN ST) - con log diagnostico e fallback
+        // NUOVO: Fetch diretto dal Gist di Stefa-Menne e forzatura gruppo
         // ============================================================
-        let dazn1Content = "";
-        try {
-            const stefGistId = (process.env.GISTSTEF_ID || '').trim();
-            if (!stefGistId) {
-                console.error('[stef] GISTSTEF_ID non impostata: blocco DAZN ST saltato');
-            } else {
-                const stefUrl = `https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw/dazn.m3u`;
-                const r = await fetch(withCacheBust(stefUrl));
-                console.log('[stef] GET', stefUrl, '->', r.status);
-                if (!r.ok) {
-                    // Fallback: se il gist ha un solo file, /raw senza nome file funziona
-                    const r2 = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw`));
-                    console.log('[stef] fallback /raw ->', r2.status);
-                    if (r2.ok) {
-                        const txt2 = await r2.text();
-                        if (txt2.includes('#EXTINF')) dazn1Content = txt2.replace(/^#EXTM3U\s*\n?/i, '').trim();
-                        else console.error('[stef] fallback: risposta senza #EXTINF');
-                    }
-                } else {
-                    const txt = await r.text();
-                    const n = (txt.match(/#EXTINF/g) || []).length;
-                    console.log('[stef] bytes:', txt.length, 'canali EXTINF:', n);
-                    if (txt.includes('#EXTINF')) {
-                        dazn1Content = txt.replace(/^#EXTM3U\s*\n?/i, '').trim();
-                    } else {
-                        console.error('[stef] risposta 200 ma senza #EXTINF (contenuto non valido)');
-                    }
+        let stefam3uContent = "";
+        try { 
+            // Recupera l'ID dal secrets STEFGIST_ID
+            const stefaGistId = process.env.STEFGIST_ID;
+            if (stefaGistId) {
+                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefaGistId}/raw/`)); 
+                if (r.ok) {
+                    let raw = await r.text();
+                    // Rimuove l'eventuale header #EXTM3U iniziale
+                    raw = raw.replace(/^#EXTM3U\s*\n?/i, '').trim();
+                    // Forza tutti i canali di questa lista ad avere group-title="DAZN ST"
+                    stefam3uContent = forceGroupToDaznST(raw);
                 }
             }
-        } catch (e) { console.error('[stef] fetch error:', e); }
+        } catch (e) { 
+            console.error("Errore fetch stefam3u Gist:", e); 
+        }
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
-        const dazn1STBlock = applyDazn1LogoOverride(forceGroupDaznST(dazn1Content));
-        console.log('[stef] canali DAZN ST processati:', (dazn1STBlock.match(/#EXTINF/g) || []).length);
+        const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
+        const dazn1SplitEventi = splitByGroup(dazn1SplitST.others, "DAZN Eventi");
 
         const F = {
-            dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: dazn1STBlock,
-            d1Ev: "", d1Rest: "", pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(primevideoSplit.others), swiss: applyDazn1LogoOverride(daznSwissContent), como: applyDazn1LogoOverride(comotvContent)
+            dazn: applyDazn1LogoOverride(daznContent), 
+            daznEvents: applyDazn1LogoOverride(daznEventsContent), 
+            d1ST: applyDazn1LogoOverride(dazn1SplitST.matching),
+            d1Ev: applyDazn1LogoOverride(dazn1SplitEventi.matching), 
+            d1Rest: applyDazn1LogoOverride(dazn1SplitEventi.others), 
+            pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
+            pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
+            swiss: applyDazn1LogoOverride(daznSwissContent), 
+            como: applyDazn1LogoOverride(comotvContent)
         };
 
         // ============================================================
@@ -376,48 +348,37 @@ export default async function handler(req, res) {
         // ============================================================
         let finalSkyChannels = skyChannels.map(ch => {
             if (isChannelExpired(ch)) {
-                const b1 = findBackupChannel(ch.name, backupChannels); // sky2
+                const b1 = findBackupChannel(ch.name, backupChannels);
                 if (b1 && !isChannelExpired(b1)) return { ...ch, url: b1.url, drm: b1.drm };
 
-                const b3 = findBackupChannel(ch.name, sky3Channels); // sky3
+                const b3 = findBackupChannel(ch.name, sky3Channels);
                 if (b3 && !isChannelExpired(b3)) return { ...ch, url: b3.url, drm: b3.drm };
 
-                const b2 = findBackupChannel(ch.name, baseChannels); // base
+                const b2 = findBackupChannel(ch.name, baseChannels);
                 if (b2 && !isChannelExpired(b2)) return { ...ch, url: b2.url, drm: b2.drm };
             }
             return ch;
         });
 
-        // Aggiunge canali mancanti da sky2 (se scaduti, controlla sky3 e poi base)
         backupChannels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
                 if (isChannelExpired(ch)) {
                     const b3 = findBackupChannel(ch.name, sky3Channels);
-                    if (b3 && !isChannelExpired(b3)) {
-                        finalSkyChannels.push({ ...ch, url: b3.url, drm: b3.drm });
-                        return;
-                    }
+                    if (b3 && !isChannelExpired(b3)) { finalSkyChannels.push({ ...ch, url: b3.url, drm: b3.drm }); return; }
                     const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) {
-                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
-                        return;
-                    }
+                    if (b2 && !isChannelExpired(b2)) { finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm }); return; }
                 }
                 finalSkyChannels.push(ch);
             }
         });
 
-        // Aggiunge canali mancanti da sky3 (se scaduti, controlla base)
         sky3Channels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
                 if (isChannelExpired(ch)) {
                     const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) {
-                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
-                        return;
-                    }
+                    if (b2 && !isChannelExpired(b2)) { finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm }); return; }
                 }
                 finalSkyChannels.push(ch);
             }
@@ -429,62 +390,12 @@ export default async function handler(req, res) {
         let finalContent = "#EXTM3U\n";
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
-        for (const blocco of [F.dazn, F.daznEvents, F.d1ST, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
+        
+        // ============================================================
+        // AGGIUNTA BLOCCHI FINALI (incluso stefam3uContent)
+        // ============================================================
+        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como, stefam3uContent]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
-        }
-
-        // ============================================================
-        // RIMOZIONE CANALI BLOCCATI (es. Sky Cinema Illumination)
-        // ============================================================
-        let bloccatiRimossi = [];
-        if (BLOCKED_CHANNELS.length > 0) {
-            const blockedSet = new Set(BLOCKED_CHANNELS.map(n => normalizeChannelName(n)));
-            const nomiInLista = (finalContent.match(/^#EXTINF:.*,(.*)$/gm) || []).map(l => { const m = l.match(/,(.*)/); return m ? m[1].trim() : ''; });
-            bloccatiRimossi = nomiInLista.filter(n => blockedSet.has(normalizeChannelName(n)));
-            const before = (finalContent.match(/#EXTINF/g) || []).length;
-            finalContent = removeChannelsByNormalized(finalContent, blockedSet);
-            const after = (finalContent.match(/#EXTINF/g) || []).length;
-            if (before !== after) console.log('[blocked] rimossi', before - after, 'canali:', bloccatiRimossi.join(', '));
-        }
-
-        // ============================================================
-        // DIAGNOSTICA: campo "diag" allegato a OGNI risposta, visibile
-        // da DevTools (Ispeziona -> Rete -> get-list -> Risposta).
-        // Restituito anche da solo con body.debug === true.
-        // Contiene solo conteggi/nomi: nessun dato sensibile.
-        // ============================================================
-        const cnt = s => (String(s || '').match(/#EXTINF/g) || []).length;
-        const daznSTNomi = (String(F.d1ST || '').split('\n'))
-            .filter(l => l.trim().startsWith('#EXTINF:'))
-            .map(l => { const m = l.match(/,(.*)/); return m ? m[1].trim() : ''; })
-            .filter(Boolean);
-        const diag = {
-            timestamp: new Date().toISOString(),
-            envPresenti: {
-                GISTSTEF_ID: !!(process.env.GISTSTEF_ID || '').trim(),
-                DAZN_GIST_ID: !!(process.env.DAZN_GIST_ID || '').trim(),
-                GIST_RAW_URL: !!process.env.GIST_RAW_URL
-            },
-            proxy: safePasswordCheck(psw, listaPassSte) ? 'ste' : (safePasswordCheck(psw, listaPassTerzo) ? 'terzo' : 'mio'),
-            blocchi: {
-                sky: finalSkyChannels.length,
-                base: cnt(baseContentFiltered),
-                dazn: cnt(F.dazn),
-                daznEvents: cnt(F.daznEvents),
-                daznST_stef: cnt(F.d1ST),
-                daznST_nomi: daznSTNomi,
-                primevideoDE: cnt(F.pvDE),
-                nerozone: cnt(nerozoneContent),
-                daznSwiss: cnt(F.swiss),
-                bluesport: cnt(bluesportContent),
-                eurosportRsi: cnt(eurosportRsiContent),
-                comoTV: cnt(F.como),
-                TOTALE: cnt(finalContent)
-            },
-            bloccatiRimossi
-        };
-        if (body.debug === true) {
-            return res.status(200).json({ debug: true, ...diag });
         }
 
         const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
@@ -494,13 +405,13 @@ export default async function handler(req, res) {
                 let filtered = "#EXTM3U\n" + buildM3U(f1FromSky);
                 const proxied = applyProxy(filtered, proxyDaUsare);
                 const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-                return res.status(200).json({ m3u: encoded, diag });
+                return res.status(200).json({ m3u: encoded });
             }
         }
 
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-        return res.status(200).json({ m3u: encoded, diag });
+        return res.status(200).json({ m3u: encoded });
 
     } catch (error) {
         console.error(error);
