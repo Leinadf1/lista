@@ -132,7 +132,7 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 // ============================================================
 // PROXY LOGIC
 // ============================================================
-const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone'];
+const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'nerozone', 'dazn nerozone'];
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
 
 function getChannelMeta(extinf) {
