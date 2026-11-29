@@ -181,7 +181,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     res.setHeader('Access-Control-Allow-Origin', 'https://listaitnow.vercel.app');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-heartbeat, x-reload');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-heartbeat, x-reload, x-reset-session');
 
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -228,6 +228,12 @@ export default async function handler(req, res) {
 
     const phash = sha256hex(psw);
     const sessionKey = `sess:${phash}`;
+
+    // ============================================================
+    // MODIFICA MOMENTANEA: SVUOTA TUTTE LE SESSIONI PER QUESTA PASSWORD
+    // Rimuovi questo blocco dopo aver fatto il login per sbloccare
+    // ============================================================
+    await kv.del(sessionKey);
 
     // ============================================================
     // GESTIONE HEARTBEAT E SESSIONE UNIVOCA (PRIMA SESSIONE VINCE)
@@ -381,4 +387,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-}
+                                    }
