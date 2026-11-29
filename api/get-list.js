@@ -1,5 +1,4 @@
-import { createClient } from '@vercel/kv';
-import crypto from 'crypto';
+mport crypto from 'crypto';
 
 // ============================================================
 // CONFIG: fail-fast. Se manca una variabile essenziale, la funzione
@@ -203,33 +202,71 @@ function applyProxy(content, proxyUrl) {
 }
 
 // ============================================================
-// CACHE GIST SU KV + LOG Errori
+// CACHE GIST SU KV + RETRY + FALLBACK + LOG Errori
 // ============================================================
 const GIST_CACHE_TTL = parseInt(process.env.GIST_CACHE_TTL || '60', 10); // secondi (configurabile da env)
+const GIST_FALLBACK_TTL = 3600; // copia di emergenza valida 1 ora
 const MAX_CACHEABLE_BYTES = 500 * 1024; // non cachiamo file oltre 500 KB
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 // Scarica un file gist con cache su KV: il primo utente lo scarica, tutti gli
 // altri entro il TTL leggono la copia (1 comando KV invece di un download).
+// Strategia di resilienza:
+//   1) cache breve (TTL 60s di default)
+//   2) download con retry (2 tentativi; su 429/5xx/rete si riprova, su 404 no)
+//   3) se il download fallisce del tutto -> "copia di emergenza" dell'ultimo
+//      contenuto valido (TTL 1h): GitHub in panne o rate-limitato NON rompe il sito
 // Non lancia MAI eccezioni: ritorna il testo oppure null (con log del motivo).
 async function fetchTextCached(url) {
-    // NB: la chiave di cache usa l'URL pulito, non quello con cache-bust
-    const cacheKey = `gist:${sha256hex(url)}`;
+    // NB: le chiavi di cache usano l'URL pulito, non quello con cache-bust
+    const hash = sha256hex(url);
+    const cacheKey = `gist:${hash}`;
+    const fallbackKey = `gistfb:${hash}`;
+
+    // 1) cache breve
     try {
         const cached = await kv.get(cacheKey);
         if (typeof cached === 'string' && cached.length > 0) return cached;
     } catch (e) { console.warn('[cache:get fallita]', url, e.message); }
-    try {
-        const res = await fetch(withCacheBust(url));
-        if (!res.ok) { console.warn('[fetch fallita]', url, 'HTTP', res.status); return null; }
-        const text = await res.text();
-        if (text.length <= MAX_CACHEABLE_BYTES) {
-            try { await kv.set(cacheKey, text, { ex: GIST_CACHE_TTL }); }
-            catch (e) { console.warn('[cache:set fallita]', url, e.message); }
-        } else {
-            console.warn('[cache skip: file troppo grande]', url, text.length, 'bytes');
+
+    // 2) download con retry
+    let text = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            const res = await fetch(withCacheBust(url));
+            if (res.ok) { text = await res.text(); break; }
+            console.warn(`[fetch fallita] tentativo ${attempt}/2`, url, 'HTTP', res.status);
+            if (res.status === 429) await sleep(1500 * attempt);      // rate limit: aspetta e riprova
+            else if (res.status >= 500) await sleep(800);             // errore server: riprova
+            else break;                                               // 404/403 ecc: inutile riprovare
+        } catch (e) {
+            console.warn(`[fetch errore] tentativo ${attempt}/2`, url, e.message);
+            if (attempt < 2) await sleep(800);
         }
-        return text;
-    } catch (e) { console.warn('[fetch errore]', url, e.message); return null; }
+    }
+
+    // 3) download fallito del tutto: servi l'ultima copia valida, se c'è
+    if (text === null) {
+        try {
+            const fb = await kv.get(fallbackKey);
+            if (typeof fb === 'string' && fb.length > 0) {
+                console.warn('[fallback] servita ultima copia valida per', url);
+                return fb;
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    // 4) salva cache breve + copia di emergenza
+    if (text.length <= MAX_CACHEABLE_BYTES) {
+        try { await kv.set(cacheKey, text, { ex: GIST_CACHE_TTL }); }
+        catch (e) { console.warn('[cache:set fallita]', url, e.message); }
+        try { await kv.set(fallbackKey, text, { ex: GIST_FALLBACK_TTL }); }
+        catch (e) {}
+    } else {
+        console.warn('[cache skip: file troppo grande]', url, text.length, 'bytes');
+    }
+    return text;
 }
 
 const stripM3UHeader = (t) => t.replace(/^#EXTM3U\s*\n?/i, '').trim();
