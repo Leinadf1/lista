@@ -91,6 +91,20 @@ function splitByGroup(content, groupName) {
 function withCacheBust(url) { const sep = url.includes('?') ? '&' : '?'; return `${url}${sep}t=${Date.now()}&r=${Math.random().toString(36).slice(2)}`; }
 const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
+function forceGroupDaznST(content) {
+    if (!content) return content;
+    return content.split('\n').map(line => {
+        if (!line.trim().startsWith('#EXTINF:')) return line;
+        if (/group-title="[^"]*"/i.test(line)) {
+            return line.replace(/group-title="[^"]*"/i, 'group-title="DAZN ST"');
+        }
+        const commaIdx = line.indexOf(',');
+        if (commaIdx !== -1) {
+            return `${line.slice(0, commaIdx)} group-title="DAZN ST"${line.slice(commaIdx)}`;
+        }
+        return `${line} group-title="DAZN ST"`;
+    }).join('\n');
+}
 
 // ============================================================
 // LEAK DETECTION: marca un canale con la password nell'URL (frammento)
@@ -291,12 +305,11 @@ export default async function handler(req, res) {
         try { const stefGistId = process.env.GISTSTEF_ID; if (stefGistId) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
-        const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
-        const dazn1SplitEventi = splitByGroup(dazn1SplitST.others, "DAZN Eventi");
+        const dazn1STBlock = applyDazn1LogoOverride(forceGroupDaznST(dazn1Content));
 
         const F = {
-            dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: applyDazn1LogoOverride(dazn1SplitST.matching),
-            d1Ev: applyDazn1LogoOverride(dazn1SplitEventi.matching), d1Rest: applyDazn1LogoOverride(dazn1SplitEventi.others), pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
+            dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: dazn1STBlock,
+            d1Ev: "", d1Rest: "", pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
             pvOther: applyDazn1LogoOverride(primevideoSplit.others), swiss: applyDazn1LogoOverride(daznSwissContent), como: applyDazn1LogoOverride(comotvContent)
         };
 
@@ -358,7 +371,7 @@ export default async function handler(req, res) {
         let finalContent = "#EXTM3U\n";
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
-        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como]) {
+        for (const blocco of [F.dazn, F.daznEvents, F.d1ST, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
 
