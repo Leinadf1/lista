@@ -102,25 +102,6 @@ function forceGroupTitle(content, targetGroup) {
         return `${line} group-title="${targetGroup}"`;
     }).join('\n');
 }
-function cleanDaznStContent(content) {
-    if (!content) return content;
-    const defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 Edg/151.0.0.0";
-    return content
-        .split('\n')
-        .filter(line => {
-            const t = line.trim();
-            if (!t || t.startsWith('# ===')) return false;
-            if (t.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) return false;
-            return true;
-        })
-        .map(line => {
-            if (line.trim().startsWith('#EXTVLCOPT:http-user-agent=')) {
-                return `#EXTVLCOPT:http-user-agent=${defaultUa}`;
-            }
-            return line;
-        })
-        .join('\n');
-}
 function withCacheBust(url) { const sep = url.includes('?') ? '&' : '?'; return `${url}${sep}t=${Date.now()}&r=${Math.random().toString(36).slice(2)}`; }
 const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
@@ -334,7 +315,6 @@ export default async function handler(req, res) {
                 const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefId}/raw/dazn.m3u`)); 
                 if (r.ok) {
                     dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
-                    dazn1Content = cleanDaznStContent(dazn1Content);
                     dazn1Content = forceGroupTitle(dazn1Content, "DAZN ST");
                 }
             }
