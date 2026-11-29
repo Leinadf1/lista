@@ -62,7 +62,8 @@ jobs:
           GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
       - name: Download dazn.m3u from stefa-menne Gist
         run: |
-          curl -sL "https://gist.githubusercontent.com/stefa-menne/${{ secrets.GISTSTEF_ID }}/raw/dazn.m3u" -o dazn.m3u
+          HTTP_CODE=$(curl -sL -w "%{http_code}" "https://gist.githubusercontent.com/stefa-menne/${{ secrets.GISTSTEF_ID }}/raw/dazn.m3u" -o dazn.m3u)
+          echo "HTTP status: $HTTP_CODE"
           if [ ! -s dazn.m3u ]; then
             echo "Errore: dazn.m3u scaricato è vuoto o non valido"
             exit 1
