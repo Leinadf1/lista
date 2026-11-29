@@ -1,7 +1,5 @@
-// NB: formato CommonJS (require/module.exports): Vercel carica /api/*.js
-// come CommonJS a meno che package.json non abbia "type": "module".
-const { createClient } = require('@vercel/kv');
-const crypto = require('crypto');
+import { createClient } from '@vercel/kv';
+import crypto from 'crypto';
 
 // ============================================================
 // CONFIG: fail-fast. Se manca una variabile essenziale, la funzione
@@ -277,7 +275,7 @@ const stripM3UHeader = (t) => t.replace(/^#EXTM3U\s*\n?/i, '').trim();
 // ============================================================
 // HANDLER PRINCIPALE
 // ============================================================
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     res.setHeader('Access-Control-Allow-Origin', 'https://listaitnow.vercel.app');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
