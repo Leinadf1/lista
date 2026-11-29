@@ -436,43 +436,55 @@ export default async function handler(req, res) {
         // ============================================================
         // RIMOZIONE CANALI BLOCCATI (es. Sky Cinema Illumination)
         // ============================================================
+        let bloccatiRimossi = [];
         if (BLOCKED_CHANNELS.length > 0) {
             const blockedSet = new Set(BLOCKED_CHANNELS.map(n => normalizeChannelName(n)));
+            const nomiInLista = (finalContent.match(/^#EXTINF:.*,(.*)$/gm) || []).map(l => { const m = l.match(/,(.*)/); return m ? m[1].trim() : ''; });
+            bloccatiRimossi = nomiInLista.filter(n => blockedSet.has(normalizeChannelName(n)));
             const before = (finalContent.match(/#EXTINF/g) || []).length;
             finalContent = removeChannelsByNormalized(finalContent, blockedSet);
             const after = (finalContent.match(/#EXTINF/g) || []).length;
-            if (before !== after) console.log('[blocked] rimossi', before - after, 'canali:', BLOCKED_CHANNELS.join(', '));
+            if (before !== after) console.log('[blocked] rimossi', before - after, 'canali:', bloccatiRimossi.join(', '));
         }
 
         // ============================================================
-        // MODALITÀ DEBUG: body.debug === true -> diagnostica dei blocchi
-        // (solo conteggi e presenza env, nessun dato sensibile)
+        // DIAGNOSTICA: campo "diag" allegato a OGNI risposta, visibile
+        // da DevTools (Ispeziona -> Rete -> get-list -> Risposta).
+        // Restituito anche da solo con body.debug === true.
+        // Contiene solo conteggi/nomi: nessun dato sensibile.
         // ============================================================
+        const cnt = s => (String(s || '').match(/#EXTINF/g) || []).length;
+        const daznSTNomi = (String(F.d1ST || '').split('\n'))
+            .filter(l => l.trim().startsWith('#EXTINF:'))
+            .map(l => { const m = l.match(/,(.*)/); return m ? m[1].trim() : ''; })
+            .filter(Boolean);
+        const diag = {
+            timestamp: new Date().toISOString(),
+            envPresenti: {
+                GISTSTEF_ID: !!(process.env.GISTSTEF_ID || '').trim(),
+                DAZN_GIST_ID: !!(process.env.DAZN_GIST_ID || '').trim(),
+                GIST_RAW_URL: !!process.env.GIST_RAW_URL
+            },
+            proxy: safePasswordCheck(psw, listaPassSte) ? 'ste' : (safePasswordCheck(psw, listaPassTerzo) ? 'terzo' : 'mio'),
+            blocchi: {
+                sky: finalSkyChannels.length,
+                base: cnt(baseContentFiltered),
+                dazn: cnt(F.dazn),
+                daznEvents: cnt(F.daznEvents),
+                daznST_stef: cnt(F.d1ST),
+                daznST_nomi: daznSTNomi,
+                primevideoDE: cnt(F.pvDE),
+                nerozone: cnt(nerozoneContent),
+                daznSwiss: cnt(F.swiss),
+                bluesport: cnt(bluesportContent),
+                eurosportRsi: cnt(eurosportRsiContent),
+                comoTV: cnt(F.como),
+                TOTALE: cnt(finalContent)
+            },
+            bloccatiRimossi
+        };
         if (body.debug === true) {
-            const cnt = s => (String(s || '').match(/#EXTINF/g) || []).length;
-            return res.status(200).json({
-                debug: true,
-                timestamp: new Date().toISOString(),
-                envPresenti: {
-                    GISTSTEF_ID: !!(process.env.GISTSTEF_ID || '').trim(),
-                    DAZN_GIST_ID: !!(process.env.DAZN_GIST_ID || '').trim(),
-                    GIST_RAW_URL: !!process.env.GIST_RAW_URL
-                },
-                blocchi: {
-                    sky: finalSkyChannels.length,
-                    base: cnt(baseContentFiltered),
-                    dazn: cnt(F.dazn),
-                    daznEvents: cnt(F.daznEvents),
-                    daznST_stef: cnt(F.d1ST),
-                    primevideoDE: cnt(F.pvDE),
-                    nerozone: cnt(nerozoneContent),
-                    daznSwiss: cnt(F.swiss),
-                    bluesport: cnt(bluesportContent),
-                    eurosportRsi: cnt(eurosportRsiContent),
-                    comoTV: cnt(F.como),
-                    TOTALE: cnt(finalContent)
-                }
-            });
+            return res.status(200).json({ debug: true, ...diag });
         }
 
         const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
@@ -482,13 +494,13 @@ export default async function handler(req, res) {
                 let filtered = "#EXTM3U\n" + buildM3U(f1FromSky);
                 const proxied = applyProxy(filtered, proxyDaUsare);
                 const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-                return res.status(200).json({ m3u: encoded });
+                return res.status(200).json({ m3u: encoded, diag });
             }
         }
 
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-        return res.status(200).json({ m3u: encoded });
+        return res.status(200).json({ m3u: encoded, diag });
 
     } catch (error) {
         console.error(error);
