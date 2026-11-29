@@ -2,23 +2,9 @@ import { createClient } from '@vercel/kv';
 import crypto from 'crypto';
 
 // ============================================================
-// CONFIG: fail-fast. Se manca una variabile essenziale, la funzione
-// non parte affatto e il log su Vercel mostra ESATTAMENTE cosa manca.
-// Meglio un errore chiaro all'avvio che un'app "funzionante" con
-// segreti di riserva scritti nel codice e noti a chiunque lo legga.
-// ============================================================
-for (const requiredEnv of ['AUTH_SECRET', 'KV_REST_API_URL', 'KV_REST_API_TOKEN', 'GIST_RAW_URL', 'MASTER_PASSWORD']) {
-    if (!process.env[requiredEnv]) throw new Error(`[CONFIG] Variabile d'ambiente mancante: ${requiredEnv}`);
-}
-
-// Client KV creato UNA volta a livello di modulo: viene riutilizzato nelle
-// chiamate a caldo invece di ricrearlo a ogni richiesta.
-const kv = createClient({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
-
-// ============================================================
 // SICUREZZA
 // ============================================================
-const AUTH_SECRET = process.env.AUTH_SECRET;
+const AUTH_SECRET = process.env.AUTH_SECRET || 'CHANGE_ME_IN_VERCEL_ENV';
 const MAX_FAILED = 10;
 const RATE_WINDOW = 300;
 const SESSION_TTL_SECONDS = 48 * 60 * 60; // 48 ore
@@ -203,76 +189,6 @@ function applyProxy(content, proxyUrl) {
 }
 
 // ============================================================
-// CACHE GIST SU KV + RETRY + FALLBACK + LOG Errori
-// ============================================================
-const GIST_CACHE_TTL = parseInt(process.env.GIST_CACHE_TTL || '60', 10); // secondi (configurabile da env)
-const GIST_FALLBACK_TTL = 3600; // copia di emergenza valida 1 ora
-const MAX_CACHEABLE_BYTES = 500 * 1024; // non cachiamo file oltre 500 KB
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
-// Scarica un file gist con cache su KV: il primo utente lo scarica, tutti gli
-// altri entro il TTL leggono la copia (1 comando KV invece di un download).
-// Strategia di resilienza:
-//   1) cache breve (TTL 60s di default)
-//   2) download con retry (2 tentativi; su 429/5xx/rete si riprova, su 404 no)
-//   3) se il download fallisce del tutto -> "copia di emergenza" dell'ultimo
-//      contenuto valido (TTL 1h): GitHub in panne o rate-limitato NON rompe il sito
-// Non lancia MAI eccezioni: ritorna il testo oppure null (con log del motivo).
-async function fetchTextCached(url) {
-    // NB: le chiavi di cache usano l'URL pulito, non quello con cache-bust
-    const hash = sha256hex(url);
-    const cacheKey = `gist:${hash}`;
-    const fallbackKey = `gistfb:${hash}`;
-
-    // 1) cache breve
-    try {
-        const cached = await kv.get(cacheKey);
-        if (typeof cached === 'string' && cached.length > 0) return cached;
-    } catch (e) { console.warn('[cache:get fallita]', url, e.message); }
-
-    // 2) download con retry
-    let text = null;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-            const res = await fetch(withCacheBust(url));
-            if (res.ok) { text = await res.text(); break; }
-            console.warn(`[fetch fallita] tentativo ${attempt}/2`, url, 'HTTP', res.status);
-            if (res.status === 429) await sleep(1500 * attempt);      // rate limit: aspetta e riprova
-            else if (res.status >= 500) await sleep(800);             // errore server: riprova
-            else break;                                               // 404/403 ecc: inutile riprovare
-        } catch (e) {
-            console.warn(`[fetch errore] tentativo ${attempt}/2`, url, e.message);
-            if (attempt < 2) await sleep(800);
-        }
-    }
-
-    // 3) download fallito del tutto: servi l'ultima copia valida, se c'è
-    if (text === null) {
-        try {
-            const fb = await kv.get(fallbackKey);
-            if (typeof fb === 'string' && fb.length > 0) {
-                console.warn('[fallback] servita ultima copia valida per', url);
-                return fb;
-            }
-        } catch (e) {}
-        return null;
-    }
-
-    // 4) salva cache breve + copia di emergenza
-    if (text.length <= MAX_CACHEABLE_BYTES) {
-        try { await kv.set(cacheKey, text, { ex: GIST_CACHE_TTL }); }
-        catch (e) { console.warn('[cache:set fallita]', url, e.message); }
-        try { await kv.set(fallbackKey, text, { ex: GIST_FALLBACK_TTL }); }
-        catch (e) {}
-    } else {
-        console.warn('[cache skip: file troppo grande]', url, text.length, 'bytes');
-    }
-    return text;
-}
-
-const stripM3UHeader = (t) => t.replace(/^#EXTM3U\s*\n?/i, '').trim();
-
-// ============================================================
 // HANDLER PRINCIPALE
 // ============================================================
 export default async function handler(req, res) {
@@ -293,6 +209,8 @@ export default async function handler(req, res) {
     const clientSessionId = String(body.sessionId || '').trim(); // token di sessione rilasciato dal server
     if (!psw) return res.status(400).json({ error: 'Password mancante' });
     if (!deviceId) return res.status(400).json({ error: 'Identificativo dispositivo mancante' });
+
+    const kv = createClient({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
 
     const ip = getClientIp(req); const rlKey = `rl:getlist:${ip}`;
     const attempts = parseInt(await kv.get(rlKey) || '0', 10);
@@ -396,49 +314,36 @@ export default async function handler(req, res) {
 
     try {
         const gistBase = process.env.GIST_RAW_URL.replace(/\/[^\/]+$/, '');
-        const daznBase = process.env.DAZN_GIST_ID ? `https://gist.githubusercontent.com/Leinadf1/${process.env.DAZN_GIST_ID}/raw` : null;
-
-        // ============================================================
-        // FETCH IN PARALLELO: tutti i gist scaricati insieme (Promise.all)
-        // invece che uno dietro l'altro. fetchTextCached non lancia mai
-        // eccezioni (ritorna testo o null), quindi Promise.all è sicuro:
-        // un file che fallisce degrada solo il suo blocco, come prima.
-        // ============================================================
-        const [fileContent, skyRaw, backupRaw, sky3Raw, daznRaw, daznEventsRaw, swissRaw, bluesportRaw, primevideoRaw, nerozoneRaw, eurosportRsiRaw, dazn1Raw] = await Promise.all([
-            fetchTextCached(process.env.GIST_RAW_URL),
-            fetchTextCached(`${gistBase}/sky.m3u`),
-            fetchTextCached(`${gistBase}/sky2.m3u`),
-            fetchTextCached(`${gistBase}/sky3.m3u`),
-            daznBase ? fetchTextCached(`${daznBase}/dazn.m3u`) : Promise.resolve(null),
-            daznBase ? fetchTextCached(`${daznBase}/dazn_events.m3u`) : Promise.resolve(null),
-            fetchTextCached(`${gistBase}/z_dazn_swiss.m3u`),
-            fetchTextCached(`${gistBase}/z_bluesport.m3u`),
-            fetchTextCached(`${gistBase}/z_primevideo.m3u`),
-            fetchTextCached(`${gistBase}/z_dazn_nerozone.m3u`),
-            fetchTextCached(`${gistBase}/z_eurosport-rsi.m3u`),
-            fetchTextCached(`https://gist.githubusercontent.com/stefa-menne/607a5986fa5ddcf07639b79200a31aa4/raw/dazn1.m3u`)
-        ]);
-
-        // La lista principale è indispensabile: senza quella la risposta è inutile
-        if (!fileContent) return res.status(500).json({ error: 'Lista principale non raggiungibile' });
-
+        const githubResponse = await fetch(withCacheBust(process.env.GIST_RAW_URL));
+        const fileContent = await githubResponse.text();
         const baseChannels = parseM3U(fileContent);
-        const skyChannels = skyRaw ? parseM3U(skyRaw) : [];
-        const backupChannels = backupRaw ? parseM3U(backupRaw) : [];
-        const sky3Channels = sky3Raw ? parseM3U(sky3Raw) : [];
 
-        const daznContent = daznRaw ? stripM3UHeader(daznRaw) : "";
-        const daznEventsContent = daznEventsRaw ? stripM3UHeader(daznEventsRaw) : "";
+        let skyChannels = [];
+        try { const r = await fetch(withCacheBust(`${gistBase}/sky.m3u`)); if (r.ok) skyChannels = parseM3U(await r.text()); } catch (e) {}
+        let backupChannels = [];
+        try { const r = await fetch(withCacheBust(`${gistBase}/sky2.m3u`)); if (r.ok) backupChannels = parseM3U(await r.text()); } catch (e) {}
+        let sky3Channels = [];
+        try { const r = await fetch(withCacheBust(`${gistBase}/sky3.m3u`)); if (r.ok) sky3Channels = parseM3U(await r.text()); } catch (e) {}
+
+        let daznContent = "";
+        try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
+        let daznEventsContent = "";
+        try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
 
         let daznSwissContent = "", comotvContent = "";
-        if (swissRaw) { const s = splitByGroup(stripM3UHeader(swissRaw), "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; }
+        try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_swiss.m3u`)); if (r.ok) { const raw = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); const s = splitByGroup(raw, "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; } } catch (e) {}
 
-        let bluesportContent = bluesportRaw ? stripM3UHeader(bluesportRaw) : "";
+        let bluesportContent = "";
+        try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
-        const primevideoContent = primevideoRaw ? stripM3UHeader(primevideoRaw) : "";
-        const nerozoneContent = nerozoneRaw ? stripM3UHeader(nerozoneRaw) : "";
-        const eurosportRsiContent = eurosportRsiRaw ? stripM3UHeader(eurosportRsiRaw) : "";
-        const dazn1Content = dazn1Raw ? stripM3UHeader(dazn1Raw) : "";
+        let primevideoContent = "";
+        try { const r = await fetch(withCacheBust(`${gistBase}/z_primevideo.m3u`)); if (r.ok) primevideoContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        let nerozoneContent = "";
+        try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        let eurosportRsiContent = "";
+        try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+        let dazn1Content = "";
+        try { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/607a5986fa5ddcf07639b79200a31aa4/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
         const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
