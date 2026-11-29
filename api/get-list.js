@@ -26,53 +26,30 @@ function getClientIp(req) {
 // PARSER / BUILDER M3U
 // ============================================================
 function buildM3U(channel) {
-    // Assicuriamoci che ci siano tutti i campi necessari
-    const name = channel.name || "Unknown";
-    const logo = channel.logo || "";
-    const group = channel.group_title || "DAZN ST"; // Default a DAZN ST se mancante
-    const drm = channel.drm || "{}";
-    const url = channel.url || "";
-    
-    let out = `#EXTINF:-1 tvg-logo="${logo}" group-title="${group}",${name}\n`;
-    if (drm && drm !== "{}") {
-        out += `#KODIPROP:inputstream.adaptive.license_key=${drm}\n`;
-    }
-    out += `${url}\n`;
+    let out = '';
+    out += `#EXTINF:-1 tvg-logo="${channel.logo}" group-title="${channel.group_title || 'EUROSPORT'}",${channel.name}\n`;
+    out += `#KODIPROP:inputstream.adaptive.license_key=${channel.drm}\n`;
+    out += channel.url + '\n';
     return out;
 }
 
 function parseM3U(content) {
-    if (!content) return [];
     const lines = content.split('\n').map(l => l.trim());
     const channels = [];
     let current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "" };
-    
     for (let line of lines) {
-        if (!line) continue;
-        
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
                 try { current.drm = JSON.stringify(JSON.parse(val)); } 
-                catch { 
-                    const parts = val.split(':'); 
-                    current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; 
-                }
+                catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
             }
         } else if (line.startsWith('#EXTINF:')) {
-            const logo = line.match(/tvg-logo="([^"]+)"/i); 
-            const group = line.match(/group-title="([^"]+)"/i); 
-            const name = line.match(/,(.*)/);
-            
-            if (logo) current.logo = logo[1]; 
-            if (group) current.group_title = group[1]; 
-            if (name) current.name = name[1].trim();
+            const logo = line.match(/tvg-logo="([^"]+)"/i); const group = line.match(/group-title="([^"]+)"/i); const name = line.match(/,(.*)/);
+            if (logo) current.logo = logo[1]; if (group) current.group_title = group[1]; if (name) current.name = name[1].trim();
         } else if (line.startsWith('http')) {
             current.url = line;
-            if (current.name && current.url) {
-                channels.push({ ...current });
-            }
-            // Reset per il prossimo canale
+            if (current.name && current.url) channels.push({ ...current });
             current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "" };
         }
     }
@@ -87,15 +64,10 @@ function findBackupChannel(name, backupList) {
     return backupList.find(ch => ch.name.trim().toUpperCase() === searchName) || backupList.find(ch => normalizeChannelName(ch.name) === normSearchName);
 }
 function removeChannelsByName(m3uContent, namesSet) {
-    if (!m3uContent) return "";
     const lines = m3uContent.split('\n'); const result = []; let skip = false;
     for (let line of lines) {
         const trimmed = line.trim();
-        if (trimmed.startsWith('#EXTINF:')) { 
-            const nameMatch = trimmed.match(/,(.*)/); 
-            const name = nameMatch ? nameMatch[1].trim().toUpperCase() : ''; 
-            if (namesSet.has(name)) { skip = true; continue; } 
-        }
+        if (trimmed.startsWith('#EXTINF:')) { const nameMatch = trimmed.match(/,(.*)/); const name = nameMatch ? nameMatch[1].trim().toUpperCase() : ''; if (namesSet.has(name)) { skip = true; continue; } }
         if (skip) { if (trimmed.startsWith('http')) skip = false; continue; }
         result.push(line);
     }
@@ -119,16 +91,6 @@ function splitByGroup(content, groupName) {
 function withCacheBust(url) { const sep = url.includes('?') ? '&' : '?'; return `${url}${sep}t=${Date.now()}&r=${Math.random().toString(36).slice(2)}`; }
 const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
-
-// ============================================================
-// HELPER: FORZA TUTTI I CANALI DI UNA LISTA NEL GRUPPO "DAZN ST"
-// ============================================================
-function forceGroupToDaznST(content) {
-    if (!content) return "";
-    // Sostituisce qualsiasi group-title="..." con group-title="DAZN ST"
-    // Usa il flag globale e case-insensitive
-    return content.replace(/group-title="[^"]*"/gi, 'group-title="DAZN ST"');
-}
 
 // ============================================================
 // LEAK DETECTION: marca un canale con la password nell'URL (frammento)
@@ -303,16 +265,13 @@ export default async function handler(req, res) {
 
         let skyChannels = [];
         try { const r = await fetch(withCacheBust(`${gistBase}/sky.m3u`)); if (r.ok) skyChannels = parseM3U(await r.text()); } catch (e) {}
-        
         let backupChannels = [];
         try { const r = await fetch(withCacheBust(`${gistBase}/sky2.m3u`)); if (r.ok) backupChannels = parseM3U(await r.text()); } catch (e) {}
-        
         let sky3Channels = [];
         try { const r = await fetch(withCacheBust(`${gistBase}/sky3.m3u`)); if (r.ok) sky3Channels = parseM3U(await r.text()); } catch (e) {}
 
         let daznContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
-        
         let daznEventsContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
         
@@ -322,66 +281,23 @@ export default async function handler(req, res) {
         let bluesportContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
-        
         let primevideoContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_primevideo.m3u`)); if (r.ok) primevideoContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
-        
         let nerozoneContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
-        
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
-        
         let dazn1Content = "";
-        try { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/607a5986fa5ddcf07639b79200a31aa4/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
-
-        // ============================================================
-        // NUOVO: Fetch diretto dal Gist di Stefa-Menne e forzatura gruppo
-        // ============================================================
-        let stefam3uContent = "";
-        try { 
-            const stefaGistId = process.env.STEFGIST_ID;
-            console.log("Fetching Stefa Gist with ID:", stefaGistId);
-            
-            if (stefaGistId) {
-                const url = `https://gist.githubusercontent.com/stefa-menne/${stefaGistId}/raw/`;
-                console.log("Stefa URL:", url);
-                
-                const r = await fetch(withCacheBust(url)); 
-                if (r.ok) {
-                    let raw = await r.text();
-                    console.log("Stefa Raw Length:", raw.length);
-                    
-                    // Rimuove l'eventuale header #EXTM3U iniziale
-                    raw = raw.replace(/^#EXTM3U\s*\n?/i, '').trim();
-                    
-                    // Forza tutti i canali di questa lista ad avere group-title="DAZN ST"
-                    stefam3uContent = forceGroupToDaznST(raw);
-                    console.log("Stefa Processed Length:", stefam3uContent.length);
-                } else {
-                    console.error("Failed to fetch Stefa Gist:", r.status, r.statusText);
-                }
-            } else {
-                console.warn("STEFGIST_ID not set in environment variables");
-            }
-        } catch (e) { 
-            console.error("Errore fetch stefam3u Gist:", e); 
-        }
+        try { const id = process.env.STEFGIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${id}/raw/dazn.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
         const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
         const dazn1SplitEventi = splitByGroup(dazn1SplitST.others, "DAZN Eventi");
 
         const F = {
-            dazn: applyDazn1LogoOverride(daznContent), 
-            daznEvents: applyDazn1LogoOverride(daznEventsContent), 
-            d1ST: applyDazn1LogoOverride(dazn1SplitST.matching),
-            d1Ev: applyDazn1LogoOverride(dazn1SplitEventi.matching), 
-            d1Rest: applyDazn1LogoOverride(dazn1SplitEventi.others), 
-            pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
-            swiss: applyDazn1LogoOverride(daznSwissContent), 
-            como: applyDazn1LogoOverride(comotvContent)
+            dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: applyDazn1LogoOverride(dazn1SplitST.matching),
+            d1Ev: applyDazn1LogoOverride(dazn1SplitEventi.matching), d1Rest: applyDazn1LogoOverride(dazn1SplitEventi.others), pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
+            pvOther: applyDazn1LogoOverride(primevideoSplit.others), swiss: applyDazn1LogoOverride(daznSwissContent), como: applyDazn1LogoOverride(comotvContent)
         };
 
         // ============================================================
@@ -389,37 +305,48 @@ export default async function handler(req, res) {
         // ============================================================
         let finalSkyChannels = skyChannels.map(ch => {
             if (isChannelExpired(ch)) {
-                const b1 = findBackupChannel(ch.name, backupChannels);
+                const b1 = findBackupChannel(ch.name, backupChannels); // sky2
                 if (b1 && !isChannelExpired(b1)) return { ...ch, url: b1.url, drm: b1.drm };
 
-                const b3 = findBackupChannel(ch.name, sky3Channels);
+                const b3 = findBackupChannel(ch.name, sky3Channels); // sky3
                 if (b3 && !isChannelExpired(b3)) return { ...ch, url: b3.url, drm: b3.drm };
 
-                const b2 = findBackupChannel(ch.name, baseChannels);
+                const b2 = findBackupChannel(ch.name, baseChannels); // base
                 if (b2 && !isChannelExpired(b2)) return { ...ch, url: b2.url, drm: b2.drm };
             }
             return ch;
         });
 
+        // Aggiunge canali mancanti da sky2 (se scaduti, controlla sky3 e poi base)
         backupChannels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
                 if (isChannelExpired(ch)) {
                     const b3 = findBackupChannel(ch.name, sky3Channels);
-                    if (b3 && !isChannelExpired(b3)) { finalSkyChannels.push({ ...ch, url: b3.url, drm: b3.drm }); return; }
+                    if (b3 && !isChannelExpired(b3)) {
+                        finalSkyChannels.push({ ...ch, url: b3.url, drm: b3.drm });
+                        return;
+                    }
                     const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) { finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm }); return; }
+                    if (b2 && !isChannelExpired(b2)) {
+                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
+                        return;
+                    }
                 }
                 finalSkyChannels.push(ch);
             }
         });
 
+        // Aggiunge canali mancanti da sky3 (se scaduti, controlla base)
         sky3Channels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
                 if (isChannelExpired(ch)) {
                     const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) { finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm }); return; }
+                    if (b2 && !isChannelExpired(b2)) {
+                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
+                        return;
+                    }
                 }
                 finalSkyChannels.push(ch);
             }
@@ -431,17 +358,8 @@ export default async function handler(req, res) {
         let finalContent = "#EXTM3U\n";
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
-        
-        // ============================================================
-        // AGGIUNTA BLOCCHI FINALI (incluso stefam3uContent)
-        // ============================================================
-        // Aggiungiamo stefam3uContent alla fine
-        const allBlocks = [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como, stefam3uContent];
-        
-        for (const blocco of allBlocks) {
-            if (blocco && blocco.trim().length > 0) {
-                finalContent = finalContent.trimEnd() + "\n" + blocco;
-            }
+        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como]) {
+            if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
 
         const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
