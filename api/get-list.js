@@ -41,7 +41,7 @@ function parseM3U(content) {
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
-                try { current.drm = JSON.stringify(JSON.parse(val)); } 
+                try { current.drm = JSON.stringify(JSON.parse(val)); }
                 catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
             }
         } else if (line.startsWith('#EXTINF:')) {
@@ -73,11 +73,36 @@ function removeChannelsByName(m3uContent, namesSet) {
     }
     return result.join('\n');
 }
+
+// ============================================================
+// CANALI BLOCCATI: rimossi dalla lista finale prima dell'invio
+// Estendibile via env BLOCKED_CHANNELS="nome1,nome2" (separati da virgola)
+// Il confronto usa normalizeChannelName, quindi "Sky Cinema Illumination HD"
+// e varianti simili vengono rimosse lo stesso.
+// ============================================================
+const BLOCKED_CHANNELS = (process.env.BLOCKED_CHANNELS || 'SKY CINEMA ILLUMINATION')
+    .split(',').map(p => p.trim()).filter(p => p !== '');
+function removeChannelsByNormalized(m3uContent, normSet) {
+    if (!m3uContent || !normSet || normSet.size === 0) return m3uContent;
+    const lines = m3uContent.split('\n'); const result = []; let skip = false;
+    for (let line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('#EXTINF:')) {
+            const m = trimmed.match(/,(.*)/);
+            const norm = normalizeChannelName(m ? m[1] : '');
+            skip = normSet.has(norm);
+        }
+        if (skip) { if (trimmed.startsWith('http')) skip = false; continue; }
+        result.push(line);
+    }
+    return result.join('\n');
+}
+
 function splitM3UBlocks(content) {
     if (!content) return []; const lines = content.split('\n'); const blocks = []; let current = null;
     for (const line of lines) {
         const trimmed = line.trim(); if (!trimmed || trimmed.startsWith('#EXTM3U')) continue;
-        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; } 
+        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; }
         else if (current) { current.push(trimmed); if (trimmed.startsWith('http')) { blocks.push(current); current = null; } }
     }
     if (current) blocks.push(current); return blocks;
@@ -228,10 +253,10 @@ export default async function handler(req, res) {
         await kv.set(rlKey, String(attempts + 1), { ex: RATE_WINDOW });
         return res.status(401).json({ error: 'Password errata o non autorizzata' });
     }
-    
+
     if (attempts > 0) await kv.del(rlKey);
 
-    let proxyDaUsare = proxyMioUrl; 
+    let proxyDaUsare = proxyMioUrl;
     if (safePasswordCheck(psw, listaPassSte)) {
         proxyDaUsare = proxySteUrl;
     } else if (safePasswordCheck(psw, listaPassTerzo)) {
@@ -288,10 +313,10 @@ export default async function handler(req, res) {
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
         let daznEventsContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
-        
+
         let daznSwissContent = "", comotvContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_swiss.m3u`)); if (r.ok) { const raw = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); const s = splitByGroup(raw, "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; } } catch (e) {}
-        
+
         let bluesportContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
@@ -301,11 +326,44 @@ export default async function handler(req, res) {
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
+
+        // ============================================================
+        // GIST STEF (DAZN ST) - con log diagnostico e fallback
+        // ============================================================
         let dazn1Content = "";
-        try { const stefGistId = process.env.GISTSTEF_ID; if (stefGistId) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw/dazn.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
+        try {
+            const stefGistId = (process.env.GISTSTEF_ID || '').trim();
+            if (!stefGistId) {
+                console.error('[stef] GISTSTEF_ID non impostata: blocco DAZN ST saltato');
+            } else {
+                const stefUrl = `https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw/dazn.m3u`;
+                const r = await fetch(withCacheBust(stefUrl));
+                console.log('[stef] GET', stefUrl, '->', r.status);
+                if (!r.ok) {
+                    // Fallback: se il gist ha un solo file, /raw senza nome file funziona
+                    const r2 = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefGistId}/raw`));
+                    console.log('[stef] fallback /raw ->', r2.status);
+                    if (r2.ok) {
+                        const txt2 = await r2.text();
+                        if (txt2.includes('#EXTINF')) dazn1Content = txt2.replace(/^#EXTM3U\s*\n?/i, '').trim();
+                        else console.error('[stef] fallback: risposta senza #EXTINF');
+                    }
+                } else {
+                    const txt = await r.text();
+                    const n = (txt.match(/#EXTINF/g) || []).length;
+                    console.log('[stef] bytes:', txt.length, 'canali EXTINF:', n);
+                    if (txt.includes('#EXTINF')) {
+                        dazn1Content = txt.replace(/^#EXTM3U\s*\n?/i, '').trim();
+                    } else {
+                        console.error('[stef] risposta 200 ma senza #EXTINF (contenuto non valido)');
+                    }
+                }
+            }
+        } catch (e) { console.error('[stef] fetch error:', e); }
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
         const dazn1STBlock = applyDazn1LogoOverride(forceGroupDaznST(dazn1Content));
+        console.log('[stef] canali DAZN ST processati:', (dazn1STBlock.match(/#EXTINF/g) || []).length);
 
         const F = {
             dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: dazn1STBlock,
@@ -373,6 +431,17 @@ export default async function handler(req, res) {
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
         for (const blocco of [F.dazn, F.daznEvents, F.d1ST, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
+        }
+
+        // ============================================================
+        // RIMOZIONE CANALI BLOCCATI (es. Sky Cinema Illumination)
+        // ============================================================
+        if (BLOCKED_CHANNELS.length > 0) {
+            const blockedSet = new Set(BLOCKED_CHANNELS.map(n => normalizeChannelName(n)));
+            const before = (finalContent.match(/#EXTINF/g) || []).length;
+            finalContent = removeChannelsByNormalized(finalContent, blockedSet);
+            const after = (finalContent.match(/#EXTINF/g) || []).length;
+            if (before !== after) console.log('[blocked] rimossi', before - after, 'canali:', BLOCKED_CHANNELS.join(', '));
         }
 
         const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
