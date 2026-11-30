@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin - Sessioni Attive</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        background: #0d1117; color: #c9d1d9;
+        font-family: 'Inter', -apple-system, sans-serif;
+        margin: 0; padding: 20px; min-height: 100vh;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    h1 { color: #f1e05a; font-size: 22px; margin: 0 0 16px; }
+    .login-box, .panel {
+        background: #161b22; border: 1px solid #30363d;
+        border-radius: 12px; padding: 24px; margin-bottom: 20px;
+    }
+    .login-box { max-width: 400px; margin: 60px auto; }
+    input[type="password"] {
+        width: 100%; padding: 12px 14px; border-radius: 8px;
+        border: 1px solid #30363d; background: #0d1117;
+        color: #c9d1d9; font-size: 15px; margin-bottom: 12px; outline: none;
+    }
+    input[type="password"]:focus { border-color: #58a6ff; }
+    button {
+        background: #0a2540; color: white; border: 2px solid #58a6ff;
+        border-radius: 8px; padding: 10px 18px; font-weight: 700;
+        font-size: 14px; cursor: pointer; transition: 0.2s;
+    }
+    button:hover { background: #123b66; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    button.danger { background: #da3633; border-color: #da3633; padding: 6px 12px; font-size: 12px; }
+    button.danger:hover { background: #b62320; }
+    button.secondary { background: #21262d; border-color: #30363d; padding: 6px 12px; font-size: 12px; }
+    button.secondary:hover { background: #30363d; }
+    button.success { background: #00e67622; border-color: #00e676; color: #00e676; padding: 6px 12px; font-size: 12px; }
+    button.success:hover { background: #00e67633; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid #30363d; }
+    th { color: #8b949e; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; }
+    tr:hover td { background: #1c2128; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+    .badge.master { background: #1f6feb33; color: #58a6ff; }
+    .badge.proxy_mio { background: #00e67622; color: #00e676; }
+    .badge.proxy_ste { background: #f1e05a22; color: #f1e05a; }
+    .badge.proxy_terzo { background: #ff8b0022; color: #ff8b00; }
+    .badge.f1_only { background: #ff174422; color: #ff1744; }
+    .badge.unknown { background: #30363d; color: #8b949e; }
+    .mono { font-family: 'SF Mono', 'Consolas', monospace; font-size: 12px; color: #8b949e; }
+    .ttl { font-weight: 700; color: #00e676; }
+    .ttl.low { color: #ff6b6b; }
+    .ttl.blocked { color: #ff8b00; }
+    .empty { text-align: center; padding: 40px; color: #8b949e; }
+    .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+    .stats { font-size: 13px; color: #8b949e; }
+    .stats strong { color: #f1e05a; }
+    #panel { display: none; }
+    #loginError { color: #ff6b6b; margin-top: 12px; font-size: 13px; display: none; }
+    .status-tag { font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 700; }
+    .status-tag.active { background: #00e67622; color: #00e676; }
+    .status-tag.blocked { background: #ff8b0022; color: #ff8b00; }
+    .note { font-size: 12px; color: #8b949e; margin-top: 10px; line-height: 1.5; }
+    .note code { background: #0d1117; padding: 1px 6px; border-radius: 4px; color: #f1e05a; }
+</style>
+</head>
+<body>
+<div class="container">
+
+    <div id="loginBox" class="login-box">
+        <h1>🔐 Admin Sessioni</h1>
+        <input type="password" id="pwd" placeholder="Password admin (PASS_PROXY_MIO)..." autocomplete="current-password" autofocus>
+        <button id="loginBtn" style="width:100%;">Accedi</button>
+        <div id="loginError"></div>
+    </div>
+
+    <div id="panel">
+        <div class="header-row">
+            <h1 style="margin:0;">📊 Sessioni Attive</h1>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <div class="stats" id="stats"></div>
+                <button class="secondary" id="refreshBtn">🔄 Aggiorna</button>
+                <button class="danger" id="revokeAllBtn">Revoca tutte</button>
+                <button class="secondary" id="logoutBtn">Esci</button>
+            </div>
+        </div>
+
+        <div class="panel">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Password</th>
+                        <th>Tipo</th>
+                        <th>Session ID</th>
+                        <th>Scade tra</th>
+                        <th>Stato</th>
+                        <th>Azione</th>
+                    </tr>
+                </thead>
+                <tbody id="sessionsTable"></tbody>
+            </table>
+            <div class="empty" id="emptyMsg" style="display:none;">Nessuna sessione attiva</div>
+
+            <div class="note">
+                <strong>Come funziona il blocco:</strong> viene scritto <code>sess:&lt;phash&gt; = "__BLOCKED__"</code> con TTL.<br>
+                • Utente loggato → al prossimo heartbeat riceve 401 → <em>“La tua sessione non è più attiva.”</em> e viene sloggato.<br>
+                • Nuovo login → riceve 403 con messaggio <em>“Sessione già attiva”</em> (funzionalmente è il blocco).<br>
+                • Scaduto il TTL, la password torna utilizzabile. Usa “Sblocca” per ripristinare subito.
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+let adminPassword = '';
+let refreshInterval = null;
+
+function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+    }[c]));
+}
+
+async function callAdmin(payload) {
+    const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, password: adminPassword })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Errore ${res.status}`);
+    return data;
+}
+
+function fmtTtl(sec) {
+    sec = Number(sec) || 0;
+    if (sec <= 0) return '∞';
+    if (sec >= 3600) {
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        return `${h}h ${m}m`;
+    }
+    if (sec >= 60) return `${Math.floor(sec/60)}m ${sec%60}s`;
+    return `${sec}s`;
+}
+
+async function loadSessions() {
+    const tbody = document.getElementById('sessionsTable');
+    const empty = document.getElementById('emptyMsg');
+    const stats = document.getElementById('stats');
+    try {
+        const data = await callAdmin({ action: 'list' });
+        tbody.innerHTML = '';
+
+        if (!data.sessions || data.sessions.length === 0) {
+            empty.style.display = 'block';
+            stats.innerHTML = '<strong>0</strong> sessioni';
+            return;
+        }
+        empty.style.display = 'none';
+
+        const active = data.sessions.filter(s => !s.blocked).length;
+        const blocked = data.sessions.filter(s => s.blocked).length;
+        stats.innerHTML = `<strong>${active}</strong> attive · <strong>${blocked}</strong> bloccate`;
+
+        data.sessions.forEach(s => {
+            const tr = document.createElement('tr');
+
+            let ttlClass = 'ttl';
+            if (s.blocked) ttlClass += ' blocked';
+            else if (s.ttl < 10) ttlClass += ' low';
+
+            const sessionCell = s.blocked
+                ? '<span class="mono">—</span>'
+                : `<span class="mono" title="${escapeHtml(s.sessionId)}">${escapeHtml((s.sessionId||'').slice(0,16))}${(s.sessionId||'').length>16?'…':''}</span>`;
+
+            const statusCell = s.blocked
+                ? '<span class="status-tag blocked">BLOCCATO</span>'
+                : '<span class="status-tag active">ATTIVO</span>';
+
+            const actionCell = s.blocked
+                ? `<button class="success" data-action="unblock" data-phash="${escapeHtml(s.phash)}">Sblocca</button>`
+                : `<button class="danger" data-action="revoke" data-phash="${escapeHtml(s.phash)}">Revoca</button>`;
+
+            tr.innerHTML = `
+                <td class="mono">${escapeHtml(s.passwordPreview)}</td>
+                <td><span class="badge ${escapeHtml(s.label)}">${escapeHtml(s.label)}</span></td>
+                <td>${sessionCell}</td>
+                <td class="${ttlClass}">${fmtTtl(s.ttl)}</td>
+                <td>${statusCell}</td>
+                <td>${actionCell}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        tbody.querySelectorAll('button[data-action]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const phash = btn.getAttribute('data-phash');
+                const action = btn.getAttribute('data-action');
+                if (action === 'revoke') revokeSession(phash);
+                else unblockSession(phash);
+            });
+        });
+    } catch (err) {
+        if (err.message && /password|401|admin/i.test(err.message)) {
+            showLogin('Sessione admin non valida');
+        } else {
+            console.error(err);
+            stats.textContent = 'Errore caricamento';
+        }
+    }
+}
+
+async function revokeSession(phash) {
+    const ttl = prompt('Durata blocco in ORE (default 1, max 168):', '1');
+    if (ttl === null) return;
+    const hours = Math.max(1, Math.min(168, parseFloat(ttl) || 1));
+    const ttlSec = Math.round(hours * 3600);
+    if (!confirm(`Revocare questa sessione?\nBlocco di ${hours} ora/e.`)) return;
+    try {
+        await callAdmin({ action: 'revoke', phash, ttl: ttlSec });
+        await loadSessions();
+    } catch (err) { alert('Errore: ' + err.message); }
+}
+
+async function unblockSession(phash) {
+    if (!confirm('Sbloccare questa password? Potrà effettuare di nuovo il login.')) return;
+    try {
+        await callAdmin({ action: 'unblock', phash });
+        await loadSessions();
+    } catch (err) { alert('Errore: ' + err.message); }
+}
+
+async function revokeAll() {
+    if (!confirm('Revocare TUTTE le sessioni?\nGli utenti verranno sloggati ma potranno rientrare subito (nessun blocco).')) return;
+    try {
+        const r = await callAdmin({ action: 'revoke_all' });
+        alert(`Revocate ${r.removed} sessioni`);
+        await loadSessions();
+    } catch (err) { alert('Errore: ' + err.message); }
+}
+
+function showLogin(msg) {
+    document.getElementById('loginBox').style.display = 'block';
+    document.getElementById('panel').style.display = 'none';
+    const e = document.getElementById('loginError');
+    e.textContent = msg || '';
+    e.style.display = msg ? 'block' : 'none';
+    if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
+}
+
+function showPanel() {
+    document.getElementById('loginBox').style.display = 'none';
+    document.getElementById('panel').style.display = 'block';
+}
+
+document.getElementById('loginBtn').addEventListener('click', async () => {
+    const pwd = document.getElementById('pwd').value.trim();
+    if (!pwd) return;
+    const btn = document.getElementById('loginBtn');
+    btn.disabled = true; btn.textContent = 'Verifica...';
+    adminPassword = pwd;
+    try {
+        await callAdmin({ action: 'list' });
+        showPanel();
+        await loadSessions();
+        if (refreshInterval) clearInterval(refreshInterval);
+        refreshInterval = setInterval(() => {
+            if (document.visibilityState === 'visible') loadSessions();
+        }, 10000);
+    } catch (err) {
+        adminPassword = '';
+        const e = document.getElementById('loginError');
+        e.textContent = err.message;
+        e.style.display = 'block';
+    } finally {
+        btn.disabled = false; btn.textContent = 'Accedi';
+    }
+});
+
+document.getElementById('pwd').addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') document.getElementById('loginBtn').click();
+});
+
+document.getElementById('refreshBtn').addEventListener('click', loadSessions);
+document.getElementById('revokeAllBtn').addEventListener('click', revokeAll);
+document.getElementById('logoutBtn').addEventListener('click', () => {
+    adminPassword = '';
+    if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
+    document.getElementById('pwd').value = '';
+    showLogin('');
+});
+</script>
+</body>
+</html>
