@@ -3,7 +3,6 @@ import crypto from 'crypto';
 
 const MAX_FAILED = 10;
 const RATE_WINDOW = 300;
-const BLOCK_TTL_SECONDS = 3600;
 const BLOCKED_SENTINEL = '__BLOCKED__';
 
 function sha256hex(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
@@ -70,6 +69,7 @@ export default async function handler(req, res) {
     const attempts = parseInt(await kv.get(rlKey) || '0', 10);
     if (attempts >= MAX_FAILED) return res.status(429).json({ error: 'Troppi tentativi falliti. Riprova tra 5 minuti.' });
 
+    // Auth: SOLO PASS_PROXY_MIO
     const adminPasswords = (process.env.PASS_PROXY_MIO || '')
         .split(',').map(p => p.trim()).filter(p => p !== '');
     if (adminPasswords.length === 0) return res.status(500).json({ error: 'Admin non configurato (PASS_PROXY_MIO vuoto)' });
@@ -111,7 +111,6 @@ export default async function handler(req, res) {
                         kv.get(key)
                     ]);
                     
-                    // Se la chiave è scaduta nel frattempo (sessionId null), la saltiamo
                     if (sessionId === null) continue; 
 
                     const blocked = sessionId === BLOCKED_SENTINEL;
@@ -137,10 +136,12 @@ export default async function handler(req, res) {
 
         if (action === 'revoke') {
             const phash = String(body.phash || '').trim();
-            const ttl = Math.max(60, Math.min(86400 * 7, parseInt(body.ttl, 10) || BLOCK_TTL_SECONDS));
             if (!/^[a-f0-9]{64}$/i.test(phash)) return res.status(400).json({ error: 'phash non valido' });
-            await kv.set(`sess:${phash}`, BLOCKED_SENTINEL, { ex: ttl });
-            return res.status(200).json({ status: 'blocked', phash, ttl });
+            
+            // Blocco fisso di 1 anno (all'atto pratico è permanente finché non usi "Sblocca")
+            await kv.set(`sess:${phash}`, BLOCKED_SENTINEL, { ex: 31536000 });
+            
+            return res.status(200).json({ status: 'blocked', phash });
         }
 
         if (action === 'unblock') {
@@ -160,7 +161,6 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Azione non valida' });
     } catch (err) {
         console.error('admin error:', err);
-        // Ora restituiamo l'errore esatto alla pagina HTML
         return res.status(500).json({ error: 'Errore API: ' + err.message });
     }
 }
