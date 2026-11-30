@@ -81,7 +81,7 @@
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <div class="stats" id="stats"></div>
                 <button class="secondary" id="refreshBtn">🔄 Aggiorna</button>
-                <button class="danger" id="revokeAllBtn">Revoca tutte</button>
+                <button class="danger" id="revokeAllBtn">Svuota tutte</button>
                 <button class="secondary" id="logoutBtn">Esci</button>
             </div>
         </div>
@@ -103,10 +103,10 @@
             <div class="empty" id="emptyMsg" style="display:none;">Nessuna sessione attiva</div>
 
             <div class="note">
-                <strong>Come funziona il blocco:</strong> viene scritto <code>sess:&lt;phash&gt; = "__BLOCKED__"</code>.<br>
-                • Utente loggato → al prossimo heartbeat riceve 401 → <em>“La tua sessione non è più attiva.”</em> e viene sloggato.<br>
-                • Nuovo login → riceve 403 con messaggio <em>“Sessione già attiva”</em> (funzionalmente è il blocco).<br>
-                • Il blocco è permanente. Usa “Sblocca” per ripristinare l'accesso.
+                <strong>Come funziona il pulsante "Svuota":</strong><br>
+                • L'utente viene disconnesso (Kick) al prossimo heartbeat (entro 15 secondi).<br>
+                • Non è un blocco permanente: se l'utente aspetta 15 secondi, può effettuare di nuovo il login.<br>
+                • Se prova a fare login immediatamente, il sistema gli dirà "Sessione già attiva" per pochi secondi.
             </div>
         </div>
     </div>
@@ -173,7 +173,6 @@ async function loadSessions() {
             if (s.blocked) ttlClass += ' blocked';
             else if (s.ttl < 10) ttlClass += ' low';
 
-            // GESTIONE OGGETTO SESSION ID
             let displayId = '—';
             if (!s.blocked && s.sessionId) {
                 let idStr = '';
@@ -194,8 +193,8 @@ async function loadSessions() {
                 : '<span class="status-tag active">ATTIVO</span>';
 
             const actionCell = s.blocked
-                ? `<button class="success" data-action="unblock" data-phash="${escapeHtml(s.phash)}">Sblocca</button>`
-                : `<button class="danger" data-action="revoke" data-phash="${escapeHtml(s.phash)}">Revoca</button>`;
+                ? `<button class="success" data-action="unblock" data-phash="${escapeHtml(s.phash)}">Sblocca (Pulisci)</button>`
+                : `<button class="danger" data-action="revoke" data-phash="${escapeHtml(s.phash)}">Svuota (Kick)</button>`;
 
             tr.innerHTML = `
                 <td class="mono">${escapeHtml(s.passwordPreview)}</td>
@@ -227,7 +226,7 @@ async function loadSessions() {
 }
 
 async function revokeSession(phash) {
-    if (!confirm('Revocare questa sessione?\nL\'utente verrà disconnesso e BLOCCATO fino a sblocco manuale.')) return;
+    if (!confirm('Svuotare questa sessione?\nL\'utente verrà disconnesso tra pochi secondi. Potrà rientrare subito dopo.')) return;
     try {
         await callAdmin({ action: 'revoke', phash });
         await loadSessions();
@@ -235,7 +234,7 @@ async function revokeSession(phash) {
 }
 
 async function unblockSession(phash) {
-    if (!confirm('Sbloccare questa password? Potrà effettuare di nuovo il login.')) return;
+    if (!confirm('Pulire questa sessione? (Usato solo per sbloccare vecchi blocchi permanenti).')) return;
     try {
         await callAdmin({ action: 'unblock', phash });
         await loadSessions();
@@ -243,10 +242,10 @@ async function unblockSession(phash) {
 }
 
 async function revokeAll() {
-    if (!confirm('Revocare TUTTE le sessioni?\nGli utenti verranno sloggati ma potranno rientrare subito (nessun blocco).')) return;
+    if (!confirm('Svuotare TUTTE le sessioni?\nTutti gli utenti verranno disconnessi, ma potranno rientrare subito.')) return;
     try {
         const r = await callAdmin({ action: 'revoke_all' });
-        alert(`Revocate ${r.removed} sessioni`);
+        alert(`Svuotate ${r.removed} sessioni`);
         await loadSessions();
     } catch (err) { alert('Errore: ' + err.message); }
 }
