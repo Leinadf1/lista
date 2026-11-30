@@ -103,10 +103,10 @@
             <div class="empty" id="emptyMsg" style="display:none;">Nessuna sessione attiva</div>
 
             <div class="note">
-                <strong>Come funziona il blocco:</strong> viene scritto <code>sess:&lt;phash&gt; = "__BLOCKED__"</code> con TTL.<br>
+                <strong>Come funziona il blocco:</strong> viene scritto <code>sess:&lt;phash&gt; = "__BLOCKED__"</code>.<br>
                 • Utente loggato → al prossimo heartbeat riceve 401 → <em>“La tua sessione non è più attiva.”</em> e viene sloggato.<br>
                 • Nuovo login → riceve 403 con messaggio <em>“Sessione già attiva”</em> (funzionalmente è il blocco).<br>
-                • Scaduto il TTL, la password torna utilizzabile. Usa “Sblocca” per ripristinare subito.
+                • Il blocco è permanente. Usa “Sblocca” per ripristinare l'accesso.
             </div>
         </div>
     </div>
@@ -137,6 +137,7 @@ async function callAdmin(payload) {
 function fmtTtl(sec) {
     sec = Number(sec) || 0;
     if (sec <= 0) return '∞';
+    if (sec >= 86400) return 'Permanente';
     if (sec >= 3600) {
         const h = Math.floor(sec / 3600);
         const m = Math.floor((sec % 3600) / 60);
@@ -177,7 +178,6 @@ async function loadSessions() {
             if (!s.blocked && s.sessionId) {
                 let idStr = '';
                 if (typeof s.sessionId === 'object') {
-                    // Se è un oggetto (come da tuo screenshot), estraiamo la stringa
                     idStr = s.sessionId.sessionId || s.sessionId.deviceId || JSON.stringify(s.sessionId);
                 } else {
                     idStr = String(s.sessionId);
@@ -227,13 +227,9 @@ async function loadSessions() {
 }
 
 async function revokeSession(phash) {
-    const ttl = prompt('Durata blocco in ORE (default 1, max 168):', '1');
-    if (ttl === null) return;
-    const hours = Math.max(1, Math.min(168, parseFloat(ttl) || 1));
-    const ttlSec = Math.round(hours * 3600);
-    if (!confirm(`Revocare questa sessione?\nBlocco di ${hours} ora/e.`)) return;
+    if (!confirm('Revocare questa sessione?\nL\'utente verrà disconnesso e BLOCCATO fino a sblocco manuale.')) return;
     try {
-        await callAdmin({ action: 'revoke', phash, ttl: ttlSec });
+        await callAdmin({ action: 'revoke', phash });
         await loadSessions();
     } catch (err) { alert('Errore: ' + err.message); }
 }
