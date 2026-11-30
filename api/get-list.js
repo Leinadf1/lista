@@ -88,20 +88,6 @@ function splitByGroup(content, groupName) {
     const blocks = splitM3UBlocks(content);
     return { matching: blocksToContent(blocks.filter(b => getBlockGroup(b) === groupName)), others: blocksToContent(blocks.filter(b => getBlockGroup(b) !== groupName)) };
 }
-function forceGroupTitle(content, targetGroup) {
-    if (!content || !targetGroup) return content;
-    return content.split('\n').map(line => {
-        if (!line.trim().startsWith('#EXTINF:')) return line;
-        if (/group-title="[^"]*"/i.test(line)) {
-            return line.replace(/group-title="[^"]*"/i, `group-title="${targetGroup}"`);
-        }
-        const commaIdx = line.indexOf(',');
-        if (commaIdx !== -1) {
-            return `${line.slice(0, commaIdx)} group-title="${targetGroup}"${line.slice(commaIdx)}`;
-        }
-        return `${line} group-title="${targetGroup}"`;
-    }).join('\n');
-}
 function withCacheBust(url) { const sep = url.includes('?') ? '&' : '?'; return `${url}${sep}t=${Date.now()}&r=${Math.random().toString(36).slice(2)}`; }
 const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
@@ -132,58 +118,25 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 // ============================================================
 // PROXY LOGIC
 // ============================================================
-const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone', 'dazn st'];
-const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
-
-function getChannelMeta(extinf) {
-    const gm = extinf.match(/group-title="([^"]+)"/i);
-    const nm = extinf.match(/,(.*)/);
-    const group = gm ? gm[1] : '';
-    const name = nm ? nm[1].trim() : '';
-    const gN = group.toLowerCase().replace(/[\s\-_]/g, '');
-    const nN = name.toLowerCase().replace(/[\s\-_]/g, '');
-    const isDaznNeroZoneCategory = group.toLowerCase().trim() === 'dazn nerozone';
-    const isDaznSTCategory = group.toLowerCase().trim() === 'dazn st' || gN === 'daznst';
-    return { group, name, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory };
-}
-
+const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone'];
 function shouldProxy(extinf, url) {
-    const { group, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory } = getChannelMeta(extinf);
-    if (isDaznNeroZoneCategory || isDaznSTCategory) return true;
-
-    const isDazn1ST = nN === 'dazn1' && gN === 'st';
-    const isDazn1Lineare = nN === 'dazn1' && gN === 'daznlineari';
-    const isDaznSvizzeri = gN.includes('daznsvizzeri');
-    const isDaznPrimeVideoDE = gN.includes('daznprimevideode');
+    const gm = extinf.match(/group-title="([^"]+)"/i); const nm = extinf.match(/,(.*)/); const group = gm ? gm[1] : ''; const name = nm ? nm[1].trim() : '';
+    const gN = group.toLowerCase().replace(/[\s\-_]/g, ''); const nN = name.toLowerCase().replace(/[\s\-_]/g, '');
+    const isDazn1ST = nN === 'dazn1' && (gN === 'st' || gN === 'daznst'); const isDazn1Lineare = nN === 'dazn1' && gN === 'daznlineari';
+    const isDaznSvizzeri = gN.includes('daznsvizzeri'); const isDaznPrimeVideoDE = gN.includes('daznprimevideode');
     const isNeroZone = gN.includes('nerozone') || nN.includes('nerozone') || gN.includes('daznnero') || nN.includes('daznnero');
-    const isDaznChannel = gN.includes('dazn') || nN.includes('dazn');
-    const isProxyCategory = PROXY_CATEGORIES.includes(group.toLowerCase().trim());
+    const isDaznChannel = gN.includes('dazn') || nN.includes('dazn'); const isProxyCategory = PROXY_CATEGORIES.includes(group.toLowerCase().trim());
     const alreadyProxied = url.includes('.workers.dev/');
     if (alreadyProxied || isDazn1ST) return false;
     return isProxyCategory || isNeroZone || (!isDazn1Lineare && !isDaznSvizzeri && !isDaznPrimeVideoDE && isDaznChannel);
 }
-
-function buildProxiedUrl(extinf, url, proxyUrl) {
-    const { isDaznNeroZoneCategory } = getChannelMeta(extinf);
-    if (isDaznNeroZoneCategory) {
-        const hasRelay = url.includes('mandra-ua-relay.nowtvpages.workers.dev/');
-        return hasRelay ? url : `${NEROZONE_RELAY_URL}${url}`;
-    }
-    if (!shouldProxy(extinf, url)) return url;
-    return `${proxyUrl}${url}`;
-}
-
 function applyProxy(content, proxyUrl) {
     if (!proxyUrl || !content) return content;
     const lines = content.split('\n'); const out = []; let currentExtinf = null;
     for (const raw of lines) {
         const line = raw.trim();
         if (line.startsWith('#EXTINF:')) { currentExtinf = line; out.push(raw); continue; }
-        if (line.startsWith('http')) {
-            out.push(currentExtinf ? buildProxiedUrl(currentExtinf, line, proxyUrl) : raw);
-            currentExtinf = null;
-            continue;
-        }
+        if (line.startsWith('http')) { out.push((currentExtinf && shouldProxy(currentExtinf, line)) ? proxyUrl + line : raw); currentExtinf = null; continue; }
         out.push(raw);
     }
     return out.join('\n');
@@ -302,89 +255,42 @@ export default async function handler(req, res) {
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
-        
-        // FETCH STEFA-MENNE (solo tramite variabile d'ambiente)
         let dazn1Content = "";
-        try { 
-            let stefId = process.env.GISTSTEF_ID;
-            if (stefId) {
-                if (stefId.includes('gist.github.com')) {
-                    const parts = stefId.split('/');
-                    stefId = parts[parts.length - 1];
-                }
-                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefId}/raw/dazn.m3u`)); 
-                if (r.ok) {
-                    dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
-                    dazn1Content = forceGroupTitle(dazn1Content, "DAZN ST");
-                }
-            }
-        } catch (e) {}
+        try { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/607a5986fa5ddcf07639b79200a31aa4/raw/dazn1.m3u`)); if (r.ok) dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
+        const dazn1SplitST = splitByGroup(dazn1Content, "DAZN ST");
+        const dazn1SplitEventi = splitByGroup(dazn1SplitST.others, "DAZN Eventi");
 
         const F = {
-            dazn: applyDazn1LogoOverride(daznContent), 
-            daznEvents: applyDazn1LogoOverride(daznEventsContent), 
-            d1ST: "", 
-            d1Ev: "", 
-            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutti i canali di Stefa inseriti qui in blocco con group-title="DAZN ST"
-            pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
-            swiss: applyDazn1LogoOverride(daznSwissContent), 
-            como: applyDazn1LogoOverride(comotvContent)
+            dazn: applyDazn1LogoOverride(daznContent), daznEvents: applyDazn1LogoOverride(daznEventsContent), d1ST: applyDazn1LogoOverride(dazn1SplitST.matching),
+            d1Ev: applyDazn1LogoOverride(dazn1SplitEventi.matching), d1Rest: applyDazn1LogoOverride(dazn1SplitEventi.others), pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
+            pvOther: applyDazn1LogoOverride(primevideoSplit.others), swiss: applyDazn1LogoOverride(daznSwissContent), como: applyDazn1LogoOverride(comotvContent)
         };
 
-        // ============================================================
-        // CASCATA SCADENZA: SKY -> SKY2 -> SKY3 -> BASE
-        // ============================================================
         let finalSkyChannels = skyChannels.map(ch => {
             if (isChannelExpired(ch)) {
-                const b1 = findBackupChannel(ch.name, backupChannels); // sky2
-                if (b1 && !isChannelExpired(b1)) return { ...ch, url: b1.url, drm: b1.drm };
-
-                const b3 = findBackupChannel(ch.name, sky3Channels); // sky3
-                if (b3 && !isChannelExpired(b3)) return { ...ch, url: b3.url, drm: b3.drm };
-
-                const b2 = findBackupChannel(ch.name, baseChannels); // base
-                if (b2 && !isChannelExpired(b2)) return { ...ch, url: b2.url, drm: b2.drm };
+                const b1 = findBackupChannel(ch.name, backupChannels); 
+                if (b1) return { ...ch, url: b1.url, drm: b1.drm };
+                const b3 = findBackupChannel(ch.name, sky3Channels); 
+                if (b3) return { ...ch, url: b3.url, drm: b3.drm };
+                const b2 = findBackupChannel(ch.name, baseChannels); 
+                if (b2) return { ...ch, url: b2.url, drm: b2.drm };
             }
             return ch;
         });
 
-        // Aggiunge canali mancanti da sky2 (se scaduti, controlla sky3 e poi base)
-        backupChannels.forEach(ch => {
-            const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
-            if (!exists) {
-                if (isChannelExpired(ch)) {
-                    const b3 = findBackupChannel(ch.name, sky3Channels);
-                    if (b3 && !isChannelExpired(b3)) {
-                        finalSkyChannels.push({ ...ch, url: b3.url, drm: b3.drm });
-                        return;
-                    }
-                    const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) {
-                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
-                        return;
-                    }
+        const addMissingChannels = (sourceList) => {
+            sourceList.forEach(ch => {
+                const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
+                if (!exists) {
+                    finalSkyChannels.push(ch);
                 }
-                finalSkyChannels.push(ch);
-            }
-        });
-
-        // Aggiunge canali mancanti da sky3 (se scaduti, controlla base)
-        sky3Channels.forEach(ch => {
-            const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
-            if (!exists) {
-                if (isChannelExpired(ch)) {
-                    const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) {
-                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
-                        return;
-                    }
-                }
-                finalSkyChannels.push(ch);
-            }
-        });
+            });
+        };
+        
+        addMissingChannels(backupChannels);
+        addMissingChannels(sky3Channels);
 
         const skyNamesSet = new Set(finalSkyChannels.map(ch => ch.name.toUpperCase()));
         const baseContentFiltered = removeChannelsByName(fileContent, skyNamesSet);
@@ -392,9 +298,7 @@ export default async function handler(req, res) {
         let finalContent = "#EXTM3U\n";
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
-        
-        // Aggiunge i blocchi (DAZN ST subito sopra DAZN NeroZone)
-        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, F.d1Rest, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
+        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.d1Rest, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
 
@@ -417,4 +321,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-}
+        }
