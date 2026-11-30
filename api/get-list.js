@@ -107,6 +107,48 @@ const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.png?v=2";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
 
 // ============================================================
+// SOLO DAZN ST: inserisce il dazn-token nell'URL .mpd
+// ============================================================
+function injectTokenInDaznStMpd(content) {
+    if (!content) return content;
+    const blocks = splitM3UBlocks(content);
+    if (blocks.length === 0) return content;
+
+    const updatedBlocks = blocks.map(block => {
+        const group = getBlockGroup(block).toLowerCase().trim();
+        if (group !== 'dazn st') return block;
+
+        let token = null;
+        for (const rawLine of block) {
+            const match = rawLine.trim().match(/^#KODIPROP:inputstream\.adaptive\.stream_headers=.*?\bdazn-token=([^\s&;]+)/i);
+            if (match && match[1]) {
+                token = match[1].trim();
+                break;
+            }
+        }
+        if (!token) return block;
+
+        return block.map(rawLine => {
+            const trimmed = rawLine.trim();
+            if (!/^https?:\/\//i.test(trimmed)) return rawLine;
+
+            try {
+                const parsed = new URL(trimmed);
+                if (!parsed.pathname.toLowerCase().endsWith('.mpd')) return rawLine;
+                if (parsed.pathname.startsWith('/@')) return rawLine;
+
+                const newUrl = `${parsed.origin}/@${token}${parsed.pathname}${parsed.search}${parsed.hash}`;
+                return rawLine.replace(trimmed, newUrl);
+            } catch {
+                return rawLine;
+            }
+        });
+    });
+
+    return blocksToContent(updatedBlocks);
+}
+
+// ============================================================
 // LEAK DETECTION: marca un canale con la password nell'URL (frammento)
 // ============================================================
 function tagChannelUrlWithPassword(content, targetName, password) {
@@ -316,6 +358,7 @@ export default async function handler(req, res) {
                 if (r.ok) {
                     dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
                     dazn1Content = forceGroupTitle(dazn1Content, "DAZN ST");
+                    dazn1Content = injectTokenInDaznStMpd(dazn1Content);
                 }
             }
         } catch (e) {}
