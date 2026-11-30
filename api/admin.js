@@ -19,7 +19,6 @@ function maskPassword(p) {
     return p.slice(0, 2) + '•'.repeat(Math.min(8, p.length - 4)) + p.slice(-2);
 }
 
-// Funzione sicura per Upstash Redis
 async function listSessionKeys(kv) {
     let allKeys = [];
     let cursor = 0;
@@ -69,7 +68,6 @@ export default async function handler(req, res) {
     const attempts = parseInt(await kv.get(rlKey) || '0', 10);
     if (attempts >= MAX_FAILED) return res.status(429).json({ error: 'Troppi tentativi falliti. Riprova tra 5 minuti.' });
 
-    // Auth: SOLO PASS_PROXY_MIO
     const adminPasswords = (process.env.PASS_PROXY_MIO || '')
         .split(',').map(p => p.trim()).filter(p => p !== '');
     if (adminPasswords.length === 0) return res.status(500).json({ error: 'Admin non configurato (PASS_PROXY_MIO vuoto)' });
@@ -138,13 +136,14 @@ export default async function handler(req, res) {
             const phash = String(body.phash || '').trim();
             if (!/^[a-f0-9]{64}$/i.test(phash)) return res.status(400).json({ error: 'phash non valido' });
             
-            // Blocco fisso di 1 anno (all'atto pratico è permanente finché non usi "Sblocca")
-            await kv.set(`sess:${phash}`, BLOCKED_SENTINEL, { ex: 31536000 });
+            // Svuota: forza il logout (401) e scade dopo 15 secondi, così l'utente può rientrare subito dopo.
+            await kv.set(`sess:${phash}`, 'KICKED_' + Date.now(), { ex: 15 });
             
-            return res.status(200).json({ status: 'blocked', phash });
+            return res.status(200).json({ status: 'kicked', phash });
         }
 
         if (action === 'unblock') {
+            // Usato solo per pulire eventuali vecchi blocchi
             const phash = String(body.phash || '').trim();
             if (!/^[a-f0-9]{64}$/i.test(phash)) return res.status(400).json({ error: 'phash non valido' });
             await kv.del(`sess:${phash}`);
