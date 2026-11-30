@@ -3,7 +3,7 @@ import crypto from 'crypto';
 
 const MAX_FAILED = 10;
 const RATE_WINDOW = 300;
-const BLOCK_TTL_SECONDS = 3600; // 1h default
+const BLOCK_TTL_SECONDS = 3600;
 const BLOCKED_SENTINEL = '__BLOCKED__';
 
 function sha256hex(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
@@ -20,19 +20,23 @@ function maskPassword(p) {
     return p.slice(0, 2) + '•'.repeat(Math.min(8, p.length - 4)) + p.slice(-2);
 }
 
+// Funzione sicura per Upstash Redis
 async function listSessionKeys(kv) {
-    try {
-        const keys = await kv.keys('sess:*');
-        if (Array.isArray(keys)) return keys;
-    } catch {}
-    const out = [];
+    let allKeys = [];
     let cursor = 0;
-    do {
-        const reply = await kv.scan(cursor, { match: 'sess:*', count: 100 });
-        cursor = Number(reply[0]);
-        if (reply[1] && reply[1].length) out.push(...reply[1]);
-    } while (cursor !== 0);
-    return out;
+    try {
+        do {
+            const reply = await kv.scan(cursor, { match: 'sess:*', count: 100 });
+            cursor = Number(reply[0]);
+            if (reply[1] && reply[1].length > 0) {
+                allKeys.push(...reply[1]);
+            }
+        } while (cursor !== 0);
+    } catch (e) {
+        console.error("Errore scan KV:", e);
+        throw new Error("Errore connessione al database KV");
+    }
+    return allKeys;
 }
 
 export default async function handler(req, res) {
@@ -55,6 +59,10 @@ export default async function handler(req, res) {
     const action = String(body.action || 'list').toLowerCase();
     if (!password) return res.status(400).json({ error: 'Password mancante' });
 
+    if (!process.env.KV_REST_API_URL || !process.env.KV_REST_API_TOKEN) {
+         return res.status(500).json({ error: 'Mancano le variabili KV_REST_API_URL o KV_REST_API_TOKEN su Vercel' });
+    }
+
     const kv = createClient({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
 
     const ip = getClientIp(req);
@@ -62,7 +70,6 @@ export default async function handler(req, res) {
     const attempts = parseInt(await kv.get(rlKey) || '0', 10);
     if (attempts >= MAX_FAILED) return res.status(429).json({ error: 'Troppi tentativi falliti. Riprova tra 5 minuti.' });
 
-    // Auth: SOLO PASS_PROXY_MIO
     const adminPasswords = (process.env.PASS_PROXY_MIO || '')
         .split(',').map(p => p.trim()).filter(p => p !== '');
     if (adminPasswords.length === 0) return res.status(500).json({ error: 'Admin non configurato (PASS_PROXY_MIO vuoto)' });
@@ -79,7 +86,6 @@ export default async function handler(req, res) {
     }
     if (attempts > 0) await kv.del(rlKey);
 
-    // Mappa phash -> info per etichettare ogni sessione
     const pwdToInfo = new Map();
     const addList = (list, label) => {
         (list || '').split(',').map(p => p.trim()).filter(Boolean).forEach(p => {
@@ -96,25 +102,35 @@ export default async function handler(req, res) {
         if (action === 'list') {
             const keys = await listSessionKeys(kv);
             const sessions = [];
+            
             for (const key of keys) {
                 const phash = String(key).replace(/^sess:/, '');
-                const [ttl, sessionId] = await Promise.all([
-                    kv.ttl(key),
-                    kv.get(key)
-                ]);
-                if (sessionId === null) continue; // sparita in race
-                const blocked = sessionId === BLOCKED_SENTINEL;
-                const info = pwdToInfo.get(phash);
-                sessions.push({
-                    phash,
-                    phashShort: phash.slice(0, 12) + '…',
-                    sessionId: blocked ? null : (sessionId || null),
-                    blocked,
-                    ttl: Number(ttl) || 0,
-                    label: info?.label || 'unknown',
-                    passwordPreview: info?.preview || '(sconosciuta)'
-                });
+                try {
+                    const [ttl, sessionId] = await Promise.all([
+                        kv.ttl(key),
+                        kv.get(key)
+                    ]);
+                    
+                    // Se la chiave è scaduta nel frattempo (sessionId null), la saltiamo
+                    if (sessionId === null) continue; 
+
+                    const blocked = sessionId === BLOCKED_SENTINEL;
+                    const info = pwdToInfo.get(phash);
+                    
+                    sessions.push({
+                        phash,
+                        phashShort: phash.slice(0, 12) + '…',
+                        sessionId: blocked ? null : (sessionId || null),
+                        blocked,
+                        ttl: Number(ttl) || 0,
+                        label: info?.label || 'unknown',
+                        passwordPreview: info?.preview || '(sconosciuta)'
+                    });
+                } catch (e) {
+                    console.error("Errore lettura chiave", key, e);
+                }
             }
+            
             sessions.sort((a, b) => (b.blocked - a.blocked) || (b.ttl - a.ttl));
             return res.status(200).json({ sessions, count: sessions.length });
         }
@@ -144,6 +160,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Azione non valida' });
     } catch (err) {
         console.error('admin error:', err);
-        return res.status(500).json({ error: 'Errore interno' });
+        // Ora restituiamo l'errore esatto alla pagina HTML
+        return res.status(500).json({ error: 'Errore API: ' + err.message });
     }
 }
