@@ -172,9 +172,22 @@ async function loadSessions() {
             if (s.blocked) ttlClass += ' blocked';
             else if (s.ttl < 10) ttlClass += ' low';
 
+            // GESTIONE OGGETTO SESSION ID
+            let displayId = '—';
+            if (!s.blocked && s.sessionId) {
+                let idStr = '';
+                if (typeof s.sessionId === 'object') {
+                    // Se è un oggetto (come da tuo screenshot), estraiamo la stringa
+                    idStr = s.sessionId.sessionId || s.sessionId.deviceId || JSON.stringify(s.sessionId);
+                } else {
+                    idStr = String(s.sessionId);
+                }
+                displayId = idStr.slice(0, 16) + (idStr.length > 16 ? '…' : '');
+            }
+
             const sessionCell = s.blocked
                 ? '<span class="mono">—</span>'
-                : `<span class="mono" title="${escapeHtml(s.sessionId)}">${escapeHtml((s.sessionId||'').slice(0,16))}${(s.sessionId||'').length>16?'…':''}</span>`;
+                : `<span class="mono" title="${escapeHtml(displayId)}">${escapeHtml(displayId)}</span>`;
 
             const statusCell = s.blocked
                 ? '<span class="status-tag blocked">BLOCCATO</span>'
@@ -204,11 +217,11 @@ async function loadSessions() {
             });
         });
     } catch (err) {
-        if (err.message && /password|401|admin/i.test(err.message)) {
-            showLogin('Sessione admin non valida');
+        if (err.message && /password|401|admin|errata/i.test(err.message)) {
+            showLogin('Sessione admin non valida o password errata');
         } else {
             console.error(err);
-            stats.textContent = 'Errore caricamento';
+            stats.innerHTML = `<span style="color: #ff6b6b;">❌ ${escapeHtml(err.message)}</span>`;
         }
     }
 }
