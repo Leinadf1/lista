@@ -441,17 +441,6 @@ export default async function handler(req, res) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
 
-        const f1OnlyPasswords = (process.env.F1_ONLY_PASSWORD || "").split(',').map(p => p.trim().toLowerCase());
-        if (f1OnlyPasswords.includes(psw.toLowerCase())) {
-            const f1FromSky = finalSkyChannels.find(c => normalizeChannelName(c.name).includes("SPORTF1") || c.name.toUpperCase().includes("SKY SPORT F1"));
-            if (f1FromSky) {
-                let filtered = "#EXTM3U\n" + buildM3U(f1FromSky);
-                const proxied = applyProxy(filtered, proxyDaUsare);
-                const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
-                return res.status(200).json({ m3u: encoded });
-            }
-        }
-
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
         return res.status(200).json({ m3u: encoded });
