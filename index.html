@@ -1097,43 +1097,8 @@ function requestFullscreen() {
         });
     }
 }
-// Raggruppa i canali per categoria mantenendo l'ordine di prima apparizione dei gruppi.
-// Evita che in modalità TV lo stesso gruppo compaia in più "blocchi" separati
-// quando l'API restituisce i canali non contigui (es. Sky Voices).
-function groupChannelsByCategory(channels) {
-    const groups = new Map();
-    const order = [];
-    channels.forEach(ch => {
-        const g = (ch.group || 'Senza categoria').toUpperCase();
-        if (!groups.has(g)) { groups.set(g, []); order.push(g); }
-        groups.get(g).push(ch);
-    });
-    const result = [];
-    order.forEach(g => result.push(...groups.get(g)));
-    return result;
-}
 function enterTvMode() {
-    tvModeActive = true; exitingTv = false;
-
-    // Salva i riferimenti ai canali correnti per rimappare gli indici dopo il raggruppamento
-    const currentCh = (currentChannelIndex >= 0 && currentChannelIndex < allChannels.length)
-        ? allChannels[currentChannelIndex] : null;
-    const lastCh = (lastChannelIndex >= 0 && lastChannelIndex < allChannels.length)
-        ? allChannels[lastChannelIndex] : null;
-
-    // Raggruppa i canali per categoria (ordine di prima apparizione dei gruppi)
-    tvChannelListAll = groupChannelsByCategory(allChannels);
-
-    // Rimappa gli indici al nuovo ordine
-    if (currentCh) {
-        const idx = tvChannelListAll.indexOf(currentCh);
-        if (idx >= 0) currentChannelIndex = idx;
-    }
-    if (lastCh) {
-        const idx = tvChannelListAll.indexOf(lastCh);
-        if (idx >= 0) lastChannelIndex = idx;
-    }
-
+    tvModeActive = true; exitingTv = false; tvChannelListAll = allChannels.slice();
     document.getElementById('main-list').style.display = 'none'; document.getElementById('expiry-info').style.display = 'none';
     document.getElementById('epg-info').style.display = 'none'; document.querySelector('.player-container').style.display = 'none'; document.getElementById('header').style.display = 'none';
     tvModeOverlay.classList.add('active');
