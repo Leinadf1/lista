@@ -174,53 +174,66 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 // ============================================================
 // PROXY LOGIC
 // ============================================================
-const PROXY_CATEGORIES = ['serie bkt', 'laliga ea sports', 'serie a enilive', 'amichevoli', 'jupiler pro league', 'liga portugal betclic', 'nerozone', 'dazn nerozone', 'dazn st'];
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
 
 function getChannelMeta(extinf) {
     const gm = extinf.match(/group-title="([^"]+)"/i);
     const nm = extinf.match(/,(.*)/);
-    const group = gm ? gm[1] : '';
+    const group = gm ? gm[1].trim() : '';
     const name = nm ? nm[1].trim() : '';
-    const gN = group.toLowerCase().replace(/[\s\-_]/g, '');
+    const groupLower = group.toLowerCase();
+    const gN = groupLower.replace(/[\s\-_]/g, '');
     const nN = name.toLowerCase().replace(/[\s\-_]/g, '');
-    const isDaznNeroZoneCategory = group.toLowerCase().trim() === 'dazn nerozone';
-    const isDaznSTCategory = group.toLowerCase().trim() === 'dazn st' || gN === 'daznst';
-    return { group, name, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory };
+    const isDaznNeroZoneCategory = groupLower === 'dazn nerozone';
+    const isDaznSTCategory = groupLower === 'dazn st' || gN === 'daznst';
+    const isDaznLineariCategory = groupLower === 'dazn lineari' || gN === 'daznlineari';
+    return { group, name, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory, isDaznLineariCategory };
 }
 
-function shouldProxy(extinf, url) {
-    const { group, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory } = getChannelMeta(extinf);
-    if (isDaznNeroZoneCategory || isDaznSTCategory) return true;
+function shouldUseMainProxy(extinf, url) {
+    if (!url || url.includes('.workers.dev/')) return false;
 
-    const isDazn1ST = nN === 'dazn1' && gN === 'st';
-    const isDazn1Lineare = nN === 'dazn1' && gN === 'daznlineari';
-    const isDaznSvizzeri = gN.includes('daznsvizzeri');
-    const isDaznPrimeVideoDE = gN.includes('daznprimevideode');
-    const isNeroZone = gN.includes('nerozone') || nN.includes('nerozone') || gN.includes('daznnero') || nN.includes('daznnero');
-    const isDaznChannel = gN.includes('dazn') || nN.includes('dazn');
-    const isProxyCategory = PROXY_CATEGORIES.includes(group.toLowerCase().trim());
-    const alreadyProxied = url.includes('.workers.dev/');
-    if (alreadyProxied || isDazn1ST) return false;
-    return isProxyCategory || isNeroZone || (!isDazn1Lineare && !isDaznSvizzeri && !isDaznPrimeVideoDE && isDaznChannel);
+    const { nN, isDaznSTCategory, isDaznLineariCategory } = getChannelMeta(extinf);
+
+    if (isDaznSTCategory) return true;
+
+    if (isDaznLineariCategory) {
+        if (nN === 'dazn1warp') return true;
+        if (nN === 'dazn1') return false;
+        return true;
+    }
+
+    return false;
 }
 
 function buildProxiedUrl(extinf, url, proxyUrl) {
     const { isDaznNeroZoneCategory } = getChannelMeta(extinf);
+
     if (isDaznNeroZoneCategory) {
         const hasRelay = url.includes('mandra-ua-relay.nowtvpages.workers.dev/');
         return hasRelay ? url : `${NEROZONE_RELAY_URL}${url}`;
     }
-    if (!shouldProxy(extinf, url)) return url;
-    return `${proxyUrl}${url}`;
+
+    if (shouldUseMainProxy(extinf, url)) {
+        return `${proxyUrl}${url}`;
+    }
+
+    return url;
 }
 
 function applyProxy(content, proxyUrl) {
-    if (!proxyUrl || !content) return content;
-    const lines = content.split('\n'); const out = []; let currentExtinf = null;
+    if (!content) return content;
+    const lines = content.split('\n');
+    const out = [];
+    let currentExtinf = null;
+
     for (const raw of lines) {
         const line = raw.trim();
-        if (line.startsWith('#EXTINF:')) { currentExtinf = line; out.push(raw); continue; }
+        if (line.startsWith('#EXTINF:')) {
+            currentExtinf = line;
+            out.push(raw);
+            continue;
+        }
         if (line.startsWith('http')) {
             out.push(currentExtinf ? buildProxiedUrl(currentExtinf, line, proxyUrl) : raw);
             currentExtinf = null;
@@ -228,6 +241,7 @@ function applyProxy(content, proxyUrl) {
         }
         out.push(raw);
     }
+
     return out.join('\n');
 }
 
