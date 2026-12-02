@@ -389,6 +389,73 @@
         .epg-btn:hover { background: var(--epg-accent); color: white; transform: scale(1.05); }
         .epg-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
 
+        /* ================= EPG DEBUG PANEL ================= */
+        #epg-debug {
+            display: none;
+            width: 100%;
+            max-width: 820px;
+            margin: 0 auto 15px;
+            background: #0a0e14;
+            border: 1px solid #30363d;
+            border-left: 4px solid #58a6ff;
+            border-radius: 6px;
+            padding: 8px 12px;
+            box-sizing: border-box;
+            font-family: 'Courier New', monospace;
+            font-size: 11px;
+            line-height: 1.55;
+            color: #c9d1d9;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        #epg-debug.active { display: block; }
+        #epg-debug .dbg-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: #58a6ff;
+            font-weight: bold;
+            margin-bottom: 6px;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #30363d;
+            font-size: 12px;
+            position: sticky;
+            top: -8px;
+            background: #0a0e14;
+            z-index: 1;
+        }
+        #epg-debug .dbg-clear {
+            cursor: pointer;
+            color: #ff1744;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 4px;
+            border: 1px solid #ff1744;
+            background: transparent;
+            font-family: inherit;
+        }
+        #epg-debug .dbg-clear:hover { background: rgba(255,23,68,0.15); }
+        #epg-debug .dbg-line {
+            padding: 2px 0;
+            border-bottom: 1px solid #10151c;
+            word-break: break-word;
+        }
+        #epg-debug .dbg-line:last-child { border-bottom: none; }
+        #epg-debug .dbg-time {
+            color: #6e7681;
+            margin-right: 8px;
+            font-size: 10px;
+        }
+        #epg-debug .dbg-info { color: #79c0ff; }
+        #epg-debug .dbg-success { color: #56d364; }
+        #epg-debug .dbg-warn { color: #e3b341; }
+        #epg-debug .dbg-error { color: #ff7b72; }
+        #epg-debug .dbg-loading { color: #d2a8ff; }
+        
+        @media (max-width: 600px) {
+            #epg-debug { max-height: 220px; font-size: 10px; padding: 6px 8px; }
+        }
+
         #tv-mode-overlay {
             display: none;
             position: fixed;
@@ -625,6 +692,14 @@
         <div id="expiry-info"></div>
         <div id="epg-info"></div>
 
+        <!-- ============ EPG DEBUG PANEL ============ -->
+        <div id="epg-debug">
+            <div class="dbg-header">
+                <span>🐛 EPG Debug Log</span>
+                <button class="dbg-clear" onclick="document.getElementById('epg-debug').querySelectorAll('.dbg-line').forEach(e=>e.remove())">✕ Pulisci</button>
+            </div>
+        </div>
+
         <div id="main-list" style="width: 100%;"></div>
 
         <div id="tv-mode-overlay">
@@ -694,8 +769,45 @@ let favoriteIds = new Set(JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]'
 let allChannels = [];
 let tvChannelListAll = [];
 
+// ======================================================
+// EPG DEBUG PANEL (visibile nel blocco EPG)
+// ======================================================
+const EPG_DEBUG = true; // metti false per nascondere il pannello debug
+
+function epgDebug(level, ...args) {
+    if (!EPG_DEBUG) return;
+    const colors = { info: '#79c0ff', success: '#56d364', warn: '#e3b341', error: '#ff7b72', loading: '#d2a8ff' };
+    // Log in console
+    console.log(`%c[EPG:${level.toUpperCase()}]`, `color:${colors[level]||'#c9d1d9'};font-weight:bold`, ...args);
+
+    // Log nel pannello
+    const panel = document.getElementById('epg-debug');
+    if (!panel) return;
+    panel.classList.add('active');
+
+    const msg = args.map(a => {
+        if (a === null) return 'null';
+        if (a === undefined) return 'undefined';
+        if (typeof a === 'object') { try { return JSON.stringify(a); } catch (e) { return String(a); } }
+        return String(a);
+    }).join(' ');
+
+    const line = document.createElement('div');
+    line.className = 'dbg-line';
+    const now = new Date();
+    const time = now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const safe = msg.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    line.innerHTML = `<span class="dbg-time">${time}</span><span class="dbg-${level}">${safe}</span>`;
+    panel.appendChild(line);
+
+    // Limita a 300 righe
+    const lines = panel.querySelectorAll('.dbg-line');
+    if (lines.length > 300) lines[0].remove();
+
+    panel.scrollTop = panel.scrollHeight;
+}
+
 // --- SINCRONIZZAZIONE SCHEDE (Stesso Browser) ---
-// La scheda già attiva rimane aperta; se un'altra scheda rileva la sessione occupata, mostra l'avviso
 window.addEventListener('storage', (e) => {
     if (e.key === SESSION_ALERT_KEY) {
         const data = JSON.parse(e.newValue || '{}');
@@ -837,16 +949,19 @@ function extractEpisodeLabel(prog) {
 }
 async function loadEPG() {
     epgReady = false;
-    console.log('[EPG] 🚀 Inizio caricamento EPG da:', EPG_URL);
+    epgDebug('loading', '🚀 Inizio caricamento EPG:', EPG_URL);
     const t0 = performance.now();
     try {
         const response = await fetch(EPG_URL);
-        console.log('[EPG] 📡 Risposta HTTP:', response.status, response.statusText, '| ok:', response.ok);
+        epgDebug('info', `📡 HTTP ${response.status} ${response.statusText} | ok: ${response.ok}`);
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const text = await response.text();
-        console.log('[EPG] 📄 XML scaricato:', text.length, 'bytes | prima riga:', text.substring(0, 80).replace(/\n/g, ' '));
+        epgDebug('info', `📄 XML scaricato: ${text.length} bytes | inizio: "${text.substring(0, 80).replace(/\n/g, ' ')}..."`);
         const parser = new DOMParser(); const xmlDoc = parser.parseFromString(text, 'text/xml');
-        if (xmlDoc.querySelectorAll('parsererror').length > 0) throw new Error('XML non valido');
+        if (xmlDoc.querySelectorAll('parsererror').length > 0) {
+            epgDebug('error', '❌ XML non valido (parsererror)');
+            throw new Error('XML non valido');
+        }
         const normNameCounts = new Map();
         xmlDoc.querySelectorAll('channel').forEach(ch => {
             const id = ch.getAttribute('id'); const displayNames = ch.querySelectorAll('display-name');
@@ -884,11 +999,11 @@ async function loadEPG() {
         epgReady = true;
         const t1 = performance.now();
         const nonEmpty = Array.from(epgChannels.entries()).filter(([k,v]) => v.length > 0).length;
-        console.log(`[EPG] ✅ EPG CARICATO in ${(t1-t0).toFixed(0)}ms | channels XML: ${xmlDoc.querySelectorAll('channel').length} | programme: ${progCount} | chiavi con programmi: ${nonEmpty} | nomi normalizzati: ${epgNames.size} | nomi ambigui: ${ambiguousNormNames.size}`);
-        console.log('[EPG] 🔑 Prime 20 chiavi con programmi:', Array.from(epgChannels.entries()).filter(([k,v]) => v.length > 0).slice(0, 20).map(([k,v]) => `${k}(${v.length})`));
+        epgDebug('success', `✅ EPG CARICATO in ${(t1-t0).toFixed(0)}ms | channels: ${xmlDoc.querySelectorAll('channel').length} | programme: ${progCount} | chiavi con programmi: ${nonEmpty} | nomi normalizzati: ${epgNames.size} | nomi ambigui: ${ambiguousNormNames.size}`);
+        epgDebug('info', '🔑 Prime 20 chiavi con programmi: ' + JSON.stringify(Array.from(epgChannels.entries()).filter(([k,v]) => v.length > 0).slice(0, 20).map(([k,v]) => `${k}(${v.length})`)));
     } catch (error) { 
         epgReady = false; 
-        console.error('[EPG] ❌ ERRORE caricamento EPG:', error);
+        epgDebug('error', '❌ ERRORE caricamento EPG: ' + (error.message || error));
     }
 }
 function getAliasesForChannel(ch) {
@@ -901,7 +1016,7 @@ function getAliasesForChannel(ch) {
 }
 function getCurrentProgram(ch) {
     if (!epgReady) {
-        console.log('[EPG] ⏳ EPG non ancora pronto per:', ch.name);
+        epgDebug('warn', `⏳ EPG non ancora pronto per: ${ch.name}`);
         return { status: 'loading' };
     }
     const now = Date.now(); const shift = getChannelTimeShiftMs(ch);
@@ -911,22 +1026,22 @@ function getCurrentProgram(ch) {
     const normName = normalizeName(ch.name); candidates.push(normName);
     candidates.push(...getAliasesForChannel(ch).map(normalizeName));
     
-    console.log('[EPG] 🔍 Ricerca:', ch.name, '| tvgId:', ch.tvgId || '(nessuno)', '| candidati:', candidates);
+    epgDebug('info', `🔍 Ricerca per "${ch.name}" | tvgId: ${ch.tvgId || '(nessuno)'} | candidati: ${JSON.stringify(candidates)} | shift: ${shift}ms`);
     
     for (const key of candidates) {
         if (epgChannels.has(key)) {
             const programs = applyShift(epgChannels.get(key));
             const currentIndex = programs.findIndex(p => p.start <= now && now < p.stop);
             if (currentIndex !== -1) {
-                console.log(`[EPG] ✅ MATCH "${ch.name}" -> chiave "${key}" | IN ONDA: "${programs[currentIndex].title}" (${programs.length} prog.)`);
+                epgDebug('success', `✅ MATCH "${ch.name}" → chiave "${key}" | IN ONDA: "${programs[currentIndex].title}" (${programs.length} prog.)`);
                 return { status: 'ok', programs, currentIndex, matchedKey: key, isLive: true };
             }
             const nextIndex = programs.findIndex(p => p.start > now);
             if (nextIndex !== -1) {
-                console.log(`[EPG] ⏭️ MATCH "${ch.name}" -> chiave "${key}" | PROSSIMO: "${programs[nextIndex].title}" (${programs.length} prog.)`);
+                epgDebug('success', `⏭️ MATCH "${ch.name}" → chiave "${key}" | PROSSIMO: "${programs[nextIndex].title}" (${programs.length} prog.)`);
                 return { status: 'ok', programs, currentIndex: nextIndex, matchedKey: key, isLive: false };
             }
-            console.warn(`[EPG] ⚠️ Chiave "${key}" trovata per "${ch.name}" ma nessun programma valido (${programs.length} prog. totali)`);
+            epgDebug('warn', `⚠️ Chiave "${key}" esiste ma nessun programma valido (totale: ${programs.length})`);
         }
     }
     
@@ -939,16 +1054,16 @@ function getCurrentProgram(ch) {
         const programs = applyShift(epgChannels.get(bestKey));
         const currentIndex = programs.findIndex(p => p.start <= now && now < p.stop);
         if (currentIndex !== -1) {
-            console.log(`[EPG] 🎯 FUZZY MATCH "${ch.name}" -> "${bestKey}" (dist=${bestDist}) | IN ONDA: "${programs[currentIndex].title}"`);
+            epgDebug('success', `🎯 FUZZY MATCH "${ch.name}" → "${bestKey}" (dist=${bestDist}) | IN ONDA: "${programs[currentIndex].title}"`);
             return { status: 'ok', programs, currentIndex, matchedKey: bestKey, isLive: true };
         }
         const nextIndex = programs.findIndex(p => p.start > now);
         if (nextIndex !== -1) {
-            console.log(`[EPG] 🎯 FUZZY MATCH "${ch.name}" -> "${bestKey}" (dist=${bestDist}) | PROSSIMO: "${programs[nextIndex].title}"`);
+            epgDebug('success', `🎯 FUZZY MATCH "${ch.name}" → "${bestKey}" (dist=${bestDist}) | PROSSIMO: "${programs[nextIndex].title}"`);
             return { status: 'ok', programs, currentIndex: nextIndex, matchedKey: bestKey, isLive: false };
         }
     }
-    console.warn(`[EPG] ❌ NESSUN MATCH per "${ch.name}" | miglior fuzzy: "${bestKey}" (dist=${bestDist})`);
+    epgDebug('error', `❌ NESSUN MATCH per "${ch.name}" | miglior fuzzy: "${bestKey}" (dist=${bestDist})`);
     return { status: 'notfound' };
 }
 
@@ -956,26 +1071,26 @@ let epgState = { channel: null, programs: [], currentIndex: -1, liveIndex: -1 };
 let osdEpgState = { channel: null, programs: [], currentIndex: -1, liveIndex: -1 };
 
 function displayEPG(ch) {
-    console.log('[EPG] 📺 displayEPG chiamato per:', ch.name);
+    epgDebug('info', `📺 displayEPG chiamato per: "${ch.name}"`);
     if (isEpgDisabled(ch)) { 
-        console.log('[EPG] ⏭️ EPG disabilitato per:', ch.name);
+        epgDebug('warn', `⏭️ EPG disabilitato per: "${ch.name}"`);
         document.getElementById('epg-info').style.display = 'none'; return; 
     }
     const epgDiv = document.getElementById('epg-info'); const result = getCurrentProgram(ch);
-    console.log('[EPG] 📊 Risultato displayEPG per', ch.name, '->', result.status);
+    epgDebug('info', `📊 Risultato per "${ch.name}" → status: ${result.status}`);
     if (result.status !== 'ok') { epgDiv.style.display = 'none'; return; }
     epgState.channel = ch; epgState.programs = result.programs; epgState.currentIndex = result.currentIndex; epgState.liveIndex = result.isLive ? result.currentIndex : -1;
     renderEPG();
 }
 function renderEPG() {
-    console.log('[EPG] 🎨 renderEPG | canale:', epgState.channel?.name, '| programmi:', epgState.programs?.length, '| currentIndex:', epgState.currentIndex, '| liveIndex:', epgState.liveIndex);
+    epgDebug('info', `🎨 renderEPG | canale: ${epgState.channel?.name} | prog: ${epgState.programs?.length} | idx: ${epgState.currentIndex} | live: ${epgState.liveIndex}`);
     const epgDiv = document.getElementById('epg-info');
     if (!epgState.programs || epgState.currentIndex < 0 || epgState.currentIndex >= epgState.programs.length) { 
-        console.warn('[EPG] ⚠️ renderEPG: stato non valido, nascondo EPG');
+        epgDebug('warn', '⚠️ renderEPG: stato non valido, nascondo EPG');
         epgDiv.style.display = 'none'; return; 
     }
     const program = epgState.programs[epgState.currentIndex];
-    console.log('[EPG] 🎬 Programma mostrato:', program.title, '| start:', new Date(program.start).toLocaleString('it-IT'), '| stop:', new Date(program.stop).toLocaleString('it-IT'), '| ep:', program.episode || '-');
+    epgDebug('success', `🎬 Mostrato: "${program.title}" | ${new Date(program.start).toLocaleString('it-IT')} → ${new Date(program.stop).toLocaleString('it-IT')} | ep: ${program.episode || '-'}`);
     const startDate = new Date(program.start); const stopDate = new Date(program.stop);
     const timeStr = `${startDate.toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} - ${stopDate.toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})}`;
     const isLive = epgState.currentIndex === epgState.liveIndex; const timeColor = isLive ? '#ff1744' : '#00e676';
@@ -990,13 +1105,13 @@ function renderEPG() {
 }
 function navigateEPG(direction) {
     const newIndex = epgState.currentIndex + direction;
-    console.log('[EPG] ⬅️➡️ navigateEPG direction:', direction, '| oldIndex:', epgState.currentIndex, '-> newIndex:', newIndex);
+    epgDebug('info', `⬅️➡️ navigateEPG dir: ${direction} | ${epgState.currentIndex} → ${newIndex}`);
     if (newIndex >= 0 && newIndex < epgState.programs.length) { epgState.currentIndex = newIndex; renderEPG(); }
 }
 function refreshEPG() {
     const epgDiv = document.getElementById('epg-info');
     if (epgState.channel && epgDiv && epgDiv.style.display !== 'none') {
-        console.log('[EPG] 🔄 refreshEPG (main) per:', epgState.channel.name);
+        epgDebug('info', `🔄 refreshEPG (main) per: "${epgState.channel.name}"`);
         const wasLive = epgState.currentIndex === epgState.liveIndex; const oldProgram = epgState.programs[epgState.currentIndex];
         const fresh = getCurrentProgram(epgState.channel);
         if (fresh.status === 'ok') {
@@ -1011,7 +1126,7 @@ function refreshEPG() {
         }
     }
     if (tvModeActive && osdEpgState.channel) {
-        console.log('[EPG] 🔄 refreshEPG (OSD/TV) per:', osdEpgState.channel.name);
+        epgDebug('info', `🔄 refreshEPG (OSD/TV) per: "${osdEpgState.channel.name}"`);
         const wasLive = osdEpgState.currentIndex === osdEpgState.liveIndex; const oldProgram = osdEpgState.programs[osdEpgState.currentIndex];
         const fresh = getCurrentProgram(osdEpgState.channel);
         if (fresh.status === 'ok') {
@@ -1111,7 +1226,7 @@ function renderOsdEPG() {
     const programEl = document.getElementById('tv-osd-program'); const timeEl = document.getElementById('tv-osd-time');
     const descEl = document.getElementById('tv-osd-desc'); const progressBar = document.getElementById('tv-osd-progress-bar');
     const liveBadge = document.getElementById('tv-osd-live-badge'); const prevBtn = document.getElementById('tv-osd-prev-btn'); const nextBtn = document.getElementById('tv-osd-next-btn');
-    console.log('[EPG] 🖥️ renderOsdEPG | canale:', osdEpgState.channel?.name, '| programmi:', osdEpgState.programs?.length, '| currentIndex:', osdEpgState.currentIndex, '| liveIndex:', osdEpgState.liveIndex);
+    epgDebug('info', `🖥️ renderOsdEPG | canale: ${osdEpgState.channel?.name} | prog: ${osdEpgState.programs?.length} | idx: ${osdEpgState.currentIndex} | live: ${osdEpgState.liveIndex}`);
     if (osdEpgState.programs && osdEpgState.currentIndex >= 0 && osdEpgState.currentIndex < osdEpgState.programs.length) {
         const p = osdEpgState.programs[osdEpgState.currentIndex]; const episodeHtml = p.episode ? ` <span class="osd-episode">${p.episode}</span>` : '';
         programEl.innerHTML = `${p.title}${episodeHtml}`;
@@ -1133,7 +1248,7 @@ function renderOsdEPG() {
 function navigateOsdEpg(direction) {
     if (!osdEpgState.programs.length) return;
     const newIndex = osdEpgState.currentIndex + direction;
-    console.log('[EPG] 🖥️⬅️➡️ navigateOsdEpg direction:', direction, '| oldIndex:', osdEpgState.currentIndex, '-> newIndex:', newIndex);
+    epgDebug('info', `🖥️⬅️➡️ navigateOsdEpg dir: ${direction} | ${osdEpgState.currentIndex} → ${newIndex}`);
     if (newIndex >= 0 && newIndex < osdEpgState.programs.length) {
         osdEpgState.currentIndex = newIndex; renderOsdEPG(); tvOsd.classList.add('active');
         if (osdTimeout) clearTimeout(osdTimeout);
@@ -1148,9 +1263,6 @@ function requestFullscreen() {
         });
     }
 }
-// Raggruppa i canali per categoria mantenendo l'ordine di prima apparizione dei gruppi.
-// Evita che in modalità TV lo stesso gruppo compaia in più "blocchi" separati
-// quando l'API restituisce i canali non contigui (es. Sky Voices).
 function groupChannelsByCategory(channels) {
     const groups = new Map();
     const order = [];
@@ -1166,16 +1278,13 @@ function groupChannelsByCategory(channels) {
 function enterTvMode() {
     tvModeActive = true; exitingTv = false;
 
-    // Salva i riferimenti ai canali correnti per rimappare gli indici dopo il raggruppamento
     const currentCh = (currentChannelIndex >= 0 && currentChannelIndex < allChannels.length)
         ? allChannels[currentChannelIndex] : null;
     const lastCh = (lastChannelIndex >= 0 && lastChannelIndex < allChannels.length)
         ? allChannels[lastChannelIndex] : null;
 
-    // Raggruppa i canali per categoria (ordine di prima apparizione dei gruppi)
     tvChannelListAll = groupChannelsByCategory(allChannels);
 
-    // Rimappa gli indici al nuovo ordine
     if (currentCh) {
         const idx = tvChannelListAll.indexOf(currentCh);
         if (idx >= 0) currentChannelIndex = idx;
@@ -1299,7 +1408,7 @@ function loadChannelInTv(index) {
     currentChannelIndex = index; const token = ++channelLoadToken;
     if (activeIframe) { activeIframe.remove(); activeIframe = null; tvIframeExitBtn.style.display = 'none'; tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none'; }
     tvVideo.style.display = 'block'; tvExitBtn.style.display = 'none';
-    console.log('[EPG] 📡 loadChannelInTv:', ch.name, '| epgDisabled:', isEpgDisabled(ch));
+    epgDebug('info', `📡 loadChannelInTv: "${ch.name}" | epgDisabled: ${isEpgDisabled(ch)}`);
     if (isEpgDisabled(ch)) { osdEpgState.programs = []; osdEpgState.currentIndex = -1; osdEpgState.liveIndex = -1; }
     else {
         const epgResult = getCurrentProgram(ch);
@@ -1847,4 +1956,4 @@ function sortCategories() {
 document.getElementById('reload-btn').addEventListener('click', reloadPlaylist);
 </script>
 </body>
-</html>
+    </html>
