@@ -246,10 +246,65 @@ function applyProxy(content, proxyUrl) {
 }
 
 // ============================================================
+// BLOCCO DISCRETO SOLO GROUP-TITLE ESATTO (BLKSP_PSW)
+// ============================================================
+async function keepExactGroupSnapshot(content, kv) {
+    if (!content || !kv) return content;
+
+    const exactTargetGroup = Buffer.from('c3BvcnQ=', 'base64').toString('utf8').toLowerCase(); // "sport"
+    const storeKey = `cfg_grp_exact_${Buffer.from(exactTargetGroup).toString('hex')}`;
+
+    const blocks = splitM3UBlocks(content);
+    if (blocks.length === 0) return content;
+
+    const currentExactBlocks = [];
+    for (const block of blocks) {
+        if (getBlockGroup(block).trim().toLowerCase() === exactTargetGroup) {
+            currentExactBlocks.push(block.join('\n'));
+        }
+    }
+
+    const currentSlice = currentExactBlocks.join('\n\n');
+    let frozenSlice = await kv.get(storeKey);
+
+    if (!frozenSlice && currentSlice) {
+        frozenSlice = currentSlice;
+        await kv.set(storeKey, frozenSlice);
+        return content;
+    }
+
+    if (!frozenSlice) return content;
+
+    const frozenBlocks = splitM3UBlocks(frozenSlice);
+    if (frozenBlocks.length === 0) return content;
+
+    const outputBlocks = [];
+    let insertedFrozen = false;
+
+    for (const block of blocks) {
+        const isExactMatch = getBlockGroup(block).trim().toLowerCase() === exactTargetGroup;
+        if (!isExactMatch) {
+            outputBlocks.push(block.join('\n'));
+            continue;
+        }
+        if (!insertedFrozen) {
+            for (const fBlock of frozenBlocks) {
+                outputBlocks.push(fBlock.join('\n'));
+            }
+            insertedFrozen = true;
+        }
+    }
+
+    return '#EXTM3U\n\n' + outputBlocks.join('\n\n') + '\n';
+}
+
+// ============================================================
 // HANDLER PRINCIPALE
 // ============================================================
 export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-heartbeat, x-reload');
 
     if (req.method === 'OPTIONS') return res.status(200).end();
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -275,6 +330,7 @@ export default async function handler(req, res) {
     const listaPassSte   = (process.env.PASS_PROXY_STE   || '').split(',').map(p => p.trim()).filter(p => p !== '');
     const listaPassTerzo = (process.env.PASS_PROXY_TERZO || '').split(',').map(p => p.trim()).filter(p => p !== '');
     const masterPasswords = (process.env.MASTER_PASSWORD || '').split(',').map(p => p.trim()).filter(p => p !== '');
+    const blkSpPasswords  = (process.env.BLKSP_PSW || '').split(',').map(p => p.trim()).filter(p => p !== '');
 
     if (!proxyMioUrl || !proxySteUrl || !proxyTerzoUrl) return res.status(500).json({ error: 'Configurazione server incompleta' });
 
@@ -381,7 +437,7 @@ export default async function handler(req, res) {
             daznEvents: applyDazn1LogoOverride(daznEventsContent), 
             d1ST: "", 
             d1Ev: "", 
-            d1Rest: applyDazn1LogoOverride(dazn1Content), // Tutti i canali di Stefa inseriti qui in blocco con group-title="DAZN ST"
+            d1Rest: applyDazn1LogoOverride(dazn1Content),
             pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
             pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
             swiss: applyDazn1LogoOverride(daznSwissContent), 
@@ -405,7 +461,6 @@ export default async function handler(req, res) {
             return ch;
         });
 
-        // Aggiunge canali mancanti da sky2 (se scaduti, controlla sky3 e poi base)
         backupChannels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
@@ -425,7 +480,6 @@ export default async function handler(req, res) {
             }
         });
 
-        // Aggiunge canali mancanti da sky3 (se scaduti, controlla base)
         sky3Channels.forEach(ch => {
             const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
             if (!exists) {
@@ -447,9 +501,12 @@ export default async function handler(req, res) {
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
         
-        // Aggiunge i blocchi (DAZN ST subito sopra DAZN NeroZone)
         for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, F.d1Rest, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
+        }
+
+        if (safePasswordCheck(psw, blkSpPasswords)) {
+            finalContent = await keepExactGroupSnapshot(finalContent, kv);
         }
 
         const proxied = applyProxy(finalContent, proxyDaUsare);
