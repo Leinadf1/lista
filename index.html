@@ -1439,12 +1439,21 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function getExpiryFromUrl(url) {
+    // Formato 1: parametro e~<timestamp>
     let match = url.match(/e~(\d+)/);
     if (match) {
         const ts = parseInt(match[1]) * 1000; const now = Date.now();
         if (now > ts) return "Scaduto";
         return new Date(ts).toLocaleString('it-IT', { timeZone: 'Europe/Rome' });
     }
+    // Formato 2 (NUOVO): token Akamai/DAZN tipo  ...~exp%3D1796492106~...  oppure  ...&exp=1796492106&...
+    match = url.match(/[~@&?]exp(?:%3D|=)(\d+)/i);
+    if (match) {
+        const ts = parseInt(match[1]) * 1000; const now = Date.now();
+        if (now > ts) return "Scaduto";
+        return new Date(ts).toLocaleString('it-IT', { timeZone: 'Europe/Rome' });
+    }
+    // Formato 3: JWT con claim exp
     match = url.match(/(eyJ[A-Za-z0-9\-_]+?\.[A-Za-z0-9\-_]+?\.[A-Za-z0-9\-_]+)/);
     if (match) {
         try {
