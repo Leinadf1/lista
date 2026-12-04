@@ -203,6 +203,13 @@ function shouldUseMainProxy(extinf, url) {
         return true;
     }
 
+    try {
+        const host = new URL(url).hostname.toLowerCase();
+        if (host.includes('dazn') && !host.includes('-tm-')) {
+            return true;
+        }
+    } catch {}
+
     return false;
 }
 
