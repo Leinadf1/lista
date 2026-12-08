@@ -195,7 +195,8 @@ function shouldUseMainProxy(extinf, url) {
 
     const { nN, isDaznSTCategory, isDaznLineariCategory } = getChannelMeta(extinf);
 
-    if (isDaznSTCategory) return true;
+    // DAZN ST: nessun proxy, stream diretta
+    if (isDaznSTCategory) return false;
 
     if (isDaznLineariCategory) {
         if (nN === 'dazn1warp') return true;
