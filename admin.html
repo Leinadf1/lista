@@ -5,213 +5,64 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin - Sessioni Attive</title>
 <style>
-:root {
-  --bg: #0d1117;
-  --panel: #161b22;
-  --panel-2: #1c2128;
-  --border: #30363d;
-  --text: #c9d1d9;
-  --muted: #8b949e;
-  --accent: #f1e05a;
-  --blue: #58a6ff;
-  --green: #00e676;
-  --orange: #ff8b00;
-  --red: #ff6b6b;
-  --purple: #a371f7;
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body {
-  background: radial-gradient(1200px 800px at 15% -10%, #1a2434 0%, #0d1117 60%) fixed, var(--bg);
-  color: var(--text);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  min-height: 100vh;
-  padding: 24px 16px;
-}
-.container { max-width: 1180px; margin: 0 auto; }
-h1 { color: var(--accent); font-size: 22px; margin: 0; letter-spacing: -0.3px; }
-
-/* LOGIN */
-.login-box {
-  background: var(--panel); border: 1px solid var(--border);
-  border-radius: 14px; padding: 28px; max-width: 400px; margin: 80px auto;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.4);
-}
-.login-box h1 { margin-bottom: 20px; }
-input[type="password"], input[type="text"], .search-box input {
-  width: 100%; padding: 11px 14px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--bg);
-  color: var(--text); font-size: 14px; outline: none;
-  font-family: inherit; transition: border-color 0.15s, box-shadow 0.15s;
-}
-input:focus, .search-box input:focus {
-  border-color: var(--blue); box-shadow: 0 0 0 3px rgba(88,166,255,0.15);
-}
-.login-box input { margin-bottom: 12px; }
-
-button {
-  background: #0a2540; color: white; border: 2px solid var(--blue);
-  border-radius: 8px; padding: 10px 18px; font-weight: 700;
-  font-size: 13px; cursor: pointer; transition: 0.15s;
-  font-family: inherit; display: inline-flex; align-items: center; gap: 6px;
-}
-button:hover { background: #123b66; }
-button:disabled { opacity: 0.5; cursor: wait; }
-button.danger { background: #da3633; border-color: #da3633; padding: 6px 12px; font-size: 12px; }
-button.danger:hover { background: #b62320; }
-button.secondary { background: var(--panel-2); border-color: var(--border); padding: 7px 12px; font-size: 12px; }
-button.secondary:hover { background: #30363d; }
-button.success { background: rgba(0,230,118,0.1); border-color: var(--green); color: var(--green); padding: 6px 12px; font-size: 12px; }
-button.success:hover { background: rgba(0,230,118,0.2); }
-
-/* HEADER */
-.header-row {
-  display: flex; justify-content: space-between; align-items: flex-start;
-  gap: 16px; flex-wrap: wrap; margin-bottom: 20px;
-}
-.header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.live {
-  display: inline-flex; align-items: center; gap: 8px;
-  font-size: 12px; color: var(--muted); margin-top: 6px;
-}
-.live .dot {
-  width: 7px; height: 7px; border-radius: 50%; background: var(--green);
-  box-shadow: 0 0 8px var(--green); animation: pulse 2s infinite;
-}
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
-.muted { color: var(--muted); }
-
-/* STATS */
-.stats-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px; margin-bottom: 20px;
-}
-.stat-card {
-  background: var(--panel); border: 1px solid var(--border);
-  border-radius: 12px; padding: 14px 16px 14px 20px;
-  display: flex; flex-direction: column; gap: 4px;
-  position: relative; overflow: hidden;
-}
-.stat-card::before {
-  content: ''; position: absolute; inset: 0 auto 0 0; width: 3px;
-  background: var(--c, var(--muted)); opacity: 0.85;
-}
-.stat-val { font-size: 24px; font-weight: 800; line-height: 1; color: var(--c, var(--text)); }
-.stat-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); font-weight: 600; }
-
-/* PANEL */
-.panel {
-  background: var(--panel); border: 1px solid var(--border);
-  border-radius: 14px; padding: 18px 20px;
-  box-shadow: 0 4px 24px rgba(0,0,0,0.15);
-}
-
-/* TOOLBAR */
-.toolbar {
-  display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
-  margin-bottom: 14px;
-}
-.search-box { position: relative; flex: 1; min-width: 220px; max-width: 360px; }
-.search-box input { padding-left: 36px; font-size: 13px; }
-.search-box::before {
-  content: '🔎'; position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
-  font-size: 13px; opacity: 0.6; pointer-events: none;
-}
-
-/* TABLE */
-.table-wrap { overflow-x: auto; border-radius: 8px; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 820px; }
-th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
-th {
-  color: var(--muted); font-weight: 600; text-transform: uppercase;
-  font-size: 10.5px; letter-spacing: 0.7px;
-  background: var(--panel);
-}
-tr:last-child td { border-bottom: none; }
-tbody tr { transition: background 0.12s; }
-tbody tr:hover td { background: var(--panel-2); }
-tbody tr.row-blocked { opacity: 0.75; }
-
-/* CELLS */
-.pw-cell { display: flex; flex-direction: column; gap: 2px; }
-.pw-cell .pw { color: var(--text); font-size: 12.5px; font-weight: 600; }
-.pw-cell .sid { font-size: 10.5px; color: var(--muted); opacity: 0.8; }
-
-.mono { font-family: 'SF Mono', 'Consolas', 'Liberation Mono', monospace; }
-
-.badge {
-  display: inline-block; padding: 3px 9px; border-radius: 999px;
-  font-size: 11px; font-weight: 600; white-space: nowrap;
-}
-.badge.master { background: rgba(31,111,235,0.2); color: var(--blue); }
-.badge.proxy_mio { background: rgba(0,230,118,0.13); color: var(--green); }
-.badge.proxy_ste { background: rgba(241,224,90,0.13); color: var(--accent); }
-.badge.proxy_terzo { background: rgba(255,139,0,0.13); color: var(--orange); }
-.badge.f1_only { background: rgba(255,23,68,0.13); color: #ff1744; }
-.badge.unknown { background: var(--border); color: var(--muted); }
-
-.channel-badge {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 3px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 600;
-  color: var(--c);
-  max-width: 170px;
-}
-.channel-badge .dot {
-  width: 7px; height: 7px; border-radius: 50%;
-  background: var(--c); flex-shrink: 0;
-  box-shadow: 0 0 8px var(--c);
-}
-.channel-badge .ch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.age {
-  font-family: 'SF Mono', 'Consolas', monospace;
-  font-size: 12px; color: var(--text);
-  background: rgba(88,166,255,0.08);
-  padding: 3px 8px; border-radius: 6px;
-  border: 1px solid rgba(88,166,255,0.15);
-  white-space: nowrap;
-}
-
-.ttl { font-weight: 700; font-family: 'SF Mono', 'Consolas', monospace; font-size: 12.5px; color: var(--green); }
-.ttl.low { color: var(--red); }
-.ttl.warn { color: var(--orange); }
-.ttl.blocked { color: var(--orange); }
-
-.status-tag {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 10.5px; padding: 3px 9px; border-radius: 999px;
-  font-weight: 700; letter-spacing: 0.3px;
-}
-.status-tag .pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.status-tag.active { background: rgba(0,230,118,0.13); color: var(--green); }
-.status-tag.active .pulse-dot { animation: pulse 2s infinite; box-shadow: 0 0 6px currentColor; }
-.status-tag.blocked { background: rgba(255,139,0,0.13); color: var(--orange); }
-
-.empty { text-align: center; padding: 50px 20px; color: var(--muted); font-size: 14px; }
-.empty::before { content: '📭'; display: block; font-size: 32px; margin-bottom: 8px; opacity: 0.6; }
-
-.note {
-  font-size: 12px; color: var(--muted); margin-top: 16px;
-  line-height: 1.6; padding: 12px 14px;
-  background: var(--bg); border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.note strong { color: var(--text); }
-.note code { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; color: var(--accent); }
-
-#panel { display: none; }
-#loginError { color: var(--red); margin-top: 12px; font-size: 13px; display: none; }
-
-@keyframes spin { to { transform: rotate(360deg); } }
-.spinning { animation: spin 0.8s linear infinite; display: inline-block; }
-
-@media (max-width: 640px) {
-  body { padding: 14px 10px; }
-  .panel { padding: 14px; }
-  h1 { font-size: 19px; }
-  .stat-val { font-size: 20px; }
-}
+    * { box-sizing: border-box; }
+    body {
+        background: #0d1117; color: #c9d1d9;
+        font-family: 'Inter', -apple-system, sans-serif;
+        margin: 0; padding: 20px; min-height: 100vh;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    h1 { color: #f1e05a; font-size: 22px; margin: 0 0 16px; }
+    .login-box, .panel {
+        background: #161b22; border: 1px solid #30363d;
+        border-radius: 12px; padding: 24px; margin-bottom: 20px;
+    }
+    .login-box { max-width: 400px; margin: 60px auto; }
+    input[type="password"] {
+        width: 100%; padding: 12px 14px; border-radius: 8px;
+        border: 1px solid #30363d; background: #0d1117;
+        color: #c9d1d9; font-size: 15px; margin-bottom: 12px; outline: none;
+    }
+    input[type="password"]:focus { border-color: #58a6ff; }
+    button {
+        background: #0a2540; color: white; border: 2px solid #58a6ff;
+        border-radius: 8px; padding: 10px 18px; font-weight: 700;
+        font-size: 14px; cursor: pointer; transition: 0.2s;
+    }
+    button:hover { background: #123b66; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    button.danger { background: #da3633; border-color: #da3633; padding: 6px 12px; font-size: 12px; }
+    button.danger:hover { background: #b62320; }
+    button.secondary { background: #21262d; border-color: #30363d; padding: 6px 12px; font-size: 12px; }
+    button.secondary:hover { background: #30363d; }
+    button.success { background: #00e67622; border-color: #00e676; color: #00e676; padding: 6px 12px; font-size: 12px; }
+    button.success:hover { background: #00e67633; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid #30363d; }
+    th { color: #8b949e; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; }
+    tr:hover td { background: #1c2128; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+    .badge.master { background: #1f6feb33; color: #58a6ff; }
+    .badge.proxy_mio { background: #00e67622; color: #00e676; }
+    .badge.proxy_ste { background: #f1e05a22; color: #f1e05a; }
+    .badge.proxy_terzo { background: #ff8b0022; color: #ff8b00; }
+    .badge.f1_only { background: #ff174422; color: #ff1744; }
+    .badge.unknown { background: #30363d; color: #8b949e; }
+    .mono { font-family: 'SF Mono', 'Consolas', monospace; font-size: 12px; color: #8b949e; }
+    .ttl { font-weight: 700; color: #00e676; }
+    .ttl.low { color: #ff6b6b; }
+    .ttl.blocked { color: #ff8b00; }
+    .empty { text-align: center; padding: 40px; color: #8b949e; }
+    .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+    .stats { font-size: 13px; color: #8b949e; }
+    .stats strong { color: #f1e05a; }
+    #panel { display: none; }
+    #loginError { color: #ff6b6b; margin-top: 12px; font-size: 13px; display: none; }
+    .status-tag { font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 700; }
+    .status-tag.active { background: #00e67622; color: #00e676; }
+    .status-tag.blocked { background: #ff8b0022; color: #ff8b00; }
+    .note { font-size: 12px; color: #8b949e; margin-top: 10px; line-height: 1.5; }
+    .note code { background: #0d1117; padding: 1px 6px; border-radius: 4px; color: #f1e05a; }
 </style>
 </head>
 <body>
@@ -220,59 +71,42 @@ tbody tr.row-blocked { opacity: 0.75; }
     <div id="loginBox" class="login-box">
         <h1>🔐 Admin Sessioni</h1>
         <input type="password" id="pwd" placeholder="Password admin (PASS_PROXY_MIO)..." autocomplete="current-password" autofocus>
-        <button id="loginBtn" style="width:100%; justify-content:center;">Accedi</button>
+        <button id="loginBtn" style="width:100%;">Accedi</button>
         <div id="loginError"></div>
     </div>
 
     <div id="panel">
         <div class="header-row">
-            <div>
-                <h1>📊 Sessioni Attive</h1>
-                <div class="live">
-                    <span class="dot"></span> Live · aggiornamento automatico
-                    <span id="lastUpdated" class="muted" style="margin-left:6px;"></span>
-                </div>
-            </div>
-            <div class="header-actions">
+            <h1 style="margin:0;">📊 Sessioni Attive</h1>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <div class="stats" id="stats"></div>
                 <button class="secondary" id="refreshBtn">🔄 Aggiorna</button>
                 <button class="danger" id="revokeAllBtn">Svuota tutte</button>
                 <button class="secondary" id="logoutBtn">Esci</button>
             </div>
         </div>
 
-        <div class="stats-grid" id="stats"></div>
-
         <div class="panel">
-            <div class="toolbar">
-                <div class="search-box">
-                    <input type="text" id="searchInput" placeholder="Filtra per canale, password o tipo…" autocomplete="off">
-                </div>
-                <div class="muted" style="font-size:12px;" id="countLabel"></div>
-            </div>
-
-            <div class="table-wrap">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Password / ID</th>
-                            <th>Tipo</th>
-                            <th>Canale</th>
-                            <th>Aperta da</th>
-                            <th>Scade tra</th>
-                            <th>Stato</th>
-                            <th>Azione</th>
-                        </tr>
-                    </thead>
-                    <tbody id="sessionsTable"></tbody>
-                </table>
-            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Password</th>
+                        <th>Tipo</th>
+                        <th>Session ID</th>
+                        <th>Scade tra</th>
+                        <th>Stato</th>
+                        <th>Azione</th>
+                    </tr>
+                </thead>
+                <tbody id="sessionsTable"></tbody>
+            </table>
             <div class="empty" id="emptyMsg" style="display:none;">Nessuna sessione attiva</div>
 
             <div class="note">
-                <strong>Come funziona il pulsante "Kick":</strong><br>
-                • L'utente viene disconnesso al prossimo heartbeat (entro 15 secondi).<br>
-                • Non è un blocco permanente: può effettuare di nuovo il login subito dopo.<br>
-                • Se prova a fare login immediatamente, vedrà "Sessione già attiva" per pochi secondi.
+                <strong>Come funziona il pulsante "Svuota":</strong><br>
+                • L'utente viene disconnesso (Kick) al prossimo heartbeat (entro 15 secondi).<br>
+                • Non è un blocco permanente: se l'utente aspetta 15 secondi, può effettuare di nuovo il login.<br>
+                • Se prova a fare login immediatamente, il sistema gli dirà "Sessione già attiva" per pochi secondi.
             </div>
         </div>
     </div>
@@ -282,339 +116,190 @@ tbody tr.row-blocked { opacity: 0.75; }
 <script>
 let adminPassword = '';
 let refreshInterval = null;
-let lastSessions = [];
-let lastFetchAt = null;
-
-const CHANNEL_COLORS = [
-  '#58a6ff','#00e676','#f1e05a','#ff8b00','#ff1744','#a371f7',
-  '#39d353','#db61a2','#7ee787','#ffa657','#79c0ff','#56d4dd'
-];
-
-function channelColor(name) {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  return CHANNEL_COLORS[h % CHANNEL_COLORS.length];
-}
-
-function hexToRgba(hex, a) {
-  const h = hex.replace('#', '');
-  const r = parseInt(h.slice(0,2), 16);
-  const g = parseInt(h.slice(2,4), 16);
-  const b = parseInt(h.slice(4,6), 16);
-  return `rgba(${r},${g},${b},${a})`;
-}
 
 function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({
-    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-  }[c]));
-}
-
-function getChannel(s) {
-  if (!s) return null;
-  const v = s.channel ?? s.canale ?? s.channelName ?? s.channel_name
-         ?? s.canaleName ?? s.canale_name ?? s.ch;
-  return (v == null || v === '') ? null : String(v);
-}
-
-function getStartMs(s) {
-  if (!s) return null;
-  const v = s.startedAt ?? s.openedAt ?? s.createdAt ?? s.startTime
-         ?? s.opened_at ?? s.started_at ?? s.created_at ?? s.start_time
-         ?? s.openedSince ?? s.opened_since;
-  if (v == null) return null;
-  let t;
-  if (typeof v === 'number') {
-    t = v < 1e12 ? v * 1000 : v;
-  } else {
-    t = Date.parse(v);
-  }
-  if (!t || isNaN(t)) return null;
-  if (t > Date.now() + 60000) return null;
-  return t;
-}
-
-function fmtTtl(sec) {
-  sec = Number(sec) || 0;
-  if (sec <= 0) return '∞';
-  if (sec >= 86400) return 'Permanente';
-  if (sec >= 3600) {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    return `${h}h ${m}m`;
-  }
-  if (sec >= 60) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
-  return `${sec}s`;
-}
-
-function fmtDuration(sec) {
-  sec = Math.max(0, Math.floor(Number(sec) || 0));
-  const d = Math.floor(sec / 86400);
-  const h = Math.floor((sec % 86400) / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  if (d > 0) return `${d}g ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
+    return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+    }[c]));
 }
 
 async function callAdmin(payload) {
-  const res = await fetch('/api/admin', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...payload, password: adminPassword })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Errore ${res.status}`);
-  return data;
-}
-
-async function fetchSessions() {
-  const refreshBtn = document.getElementById('refreshBtn');
-  refreshBtn.classList.add('spinning');
-  try {
-    const data = await callAdmin({ action: 'list' });
-    lastSessions = (data.sessions || []).filter(Boolean);
-    lastFetchAt = new Date();
-    renderSessions();
-  } catch (err) {
-    if (err.message && /password|401|admin|errata/i.test(err.message)) {
-      showLogin('Sessione admin non valida o password errata');
-    } else {
-      console.error(err);
-      document.getElementById('stats').innerHTML =
-        `<div class="stat-card" style="--c:var(--red)"><span class="stat-val" style="font-size:14px;">❌ ${escapeHtml(err.message)}</span><span class="stat-lbl">Errore</span></div>`;
-    }
-  } finally {
-    refreshBtn.classList.remove('spinning');
-  }
-}
-
-function renderSessions() {
-  const sessions = lastSessions;
-  const tbody = document.getElementById('sessionsTable');
-  const empty = document.getElementById('emptyMsg');
-  const statsEl = document.getElementById('stats');
-  const countLabel = document.getElementById('countLabel');
-  const updatedEl = document.getElementById('lastUpdated');
-
-  // Stats
-  const active = sessions.filter(s => !s.blocked);
-  const blocked = sessions.filter(s => s.blocked);
-  const channels = new Set();
-  let oldest = 0;
-  active.forEach(s => {
-    const ch = getChannel(s);
-    if (ch) channels.add(ch);
-    const st = getStartMs(s);
-    if (st) oldest = Math.max(oldest, (Date.now() - st) / 1000);
-  });
-
-  statsEl.innerHTML = `
-    <div class="stat-card" style="--c:var(--green)"><span class="stat-val">${active.length}</span><span class="stat-lbl">Attive</span></div>
-    <div class="stat-card" style="--c:var(--orange)"><span class="stat-val">${blocked.length}</span><span class="stat-lbl">Bloccate</span></div>
-    <div class="stat-card" style="--c:var(--blue)"><span class="stat-val">${channels.size}</span><span class="stat-lbl">Canali distinti</span></div>
-    <div class="stat-card" style="--c:var(--purple)"><span class="stat-val">${oldest > 0 ? fmtDuration(oldest) : '—'}</span><span class="stat-lbl">Sessione più lunga</span></div>
-  `;
-
-  // Filter
-  const q = (document.getElementById('searchInput').value || '').toLowerCase().trim();
-  const filtered = q
-    ? sessions.filter(s => {
-        const hay = [(getChannel(s) || ''), (s.passwordPreview || ''), (s.label || '')]
-          .join(' ').toLowerCase();
-        return hay.includes(q);
-      })
-    : sessions;
-
-  countLabel.textContent = q ? `${filtered.length} di ${sessions.length} sessioni` : '';
-  updatedEl.textContent = lastFetchAt ? '· ' + lastFetchAt.toLocaleTimeString('it-IT') : '';
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = '';
-    empty.style.display = 'block';
-    empty.textContent = q ? 'Nessun risultato per la ricerca' : 'Nessuna sessione attiva';
-    return;
-  }
-  empty.style.display = 'none';
-  tbody.innerHTML = '';
-
-  filtered.forEach(s => {
-    const tr = document.createElement('tr');
-    if (s.blocked) tr.classList.add('row-blocked');
-
-    // TTL
-    let ttlClass = 'ttl';
-    if (s.blocked) ttlClass += ' blocked';
-    else if (s.ttl > 0 && s.ttl < 10) ttlClass += ' low';
-    else if (s.ttl > 0 && s.ttl < 60) ttlClass += ' warn';
-
-    // Session ID
-    let idStr = '';
-    if (!s.blocked && s.sessionId) {
-      if (typeof s.sessionId === 'object') {
-        idStr = s.sessionId.sessionId || s.sessionId.deviceId || JSON.stringify(s.sessionId);
-      } else {
-        idStr = String(s.sessionId);
-      }
-    }
-    const shortId = idStr ? (idStr.length > 22 ? idStr.slice(0, 22) + '…' : idStr) : '—';
-
-    // Channel
-    const channel = !s.blocked ? getChannel(s) : null;
-    let channelCell;
-    if (channel) {
-      const c = channelColor(channel);
-      channelCell = `<span class="channel-badge"
-        style="--c:${c}; color:${c}; background:${hexToRgba(c,0.14)}; border:1px solid ${hexToRgba(c,0.35)};"
-        title="${escapeHtml(channel)}">
-        <span class="dot"></span><span class="ch-name">${escapeHtml(channel)}</span></span>`;
-    } else {
-      channelCell = '<span class="muted">—</span>';
-    }
-
-    // Age
-    const startMs = !s.blocked ? getStartMs(s) : null;
-    let ageCell;
-    if (startMs) {
-      const ageSec = (Date.now() - startMs) / 1000;
-      const startLabel = new Date(startMs).toLocaleString('it-IT');
-      ageCell = `<span class="age" data-start="${startMs}" title="Iniziata: ${escapeHtml(startLabel)}">⏱ ${fmtDuration(ageSec)}</span>`;
-    } else if (!s.blocked) {
-      ageCell = '<span class="muted" title="Il backend non fornisce l\'orario di apertura">—</span>';
-    } else {
-      ageCell = '<span class="muted">—</span>';
-    }
-
-    const ttlCell = s.blocked
-      ? '<span class="ttl blocked">—</span>'
-      : `<span class="${ttlClass}">${fmtTtl(s.ttl)}</span>`;
-
-    const statusCell = s.blocked
-      ? '<span class="status-tag blocked">BLOCCATO</span>'
-      : '<span class="status-tag active"><span class="pulse-dot"></span>ATTIVO</span>';
-
-    const actionCell = s.blocked
-      ? `<button class="success" data-action="unblock" data-phash="${escapeHtml(s.phash)}">Sblocca</button>`
-      : `<button class="danger" data-action="revoke" data-phash="${escapeHtml(s.phash)}">Kick</button>`;
-
-    tr.innerHTML = `
-      <td>
-        <div class="pw-cell">
-          <span class="mono pw">${escapeHtml(s.passwordPreview || '—')}</span>
-          <span class="mono sid" title="${escapeHtml(idStr || 'Nessun session id')}">${escapeHtml(shortId)}</span>
-        </div>
-      </td>
-      <td><span class="badge ${escapeHtml(s.label || 'unknown')}">${escapeHtml(s.label || 'unknown')}</span></td>
-      <td>${channelCell}</td>
-      <td>${ageCell}</td>
-      <td>${ttlCell}</td>
-      <td>${statusCell}</td>
-      <td>${actionCell}</td>
-    `;
-    tbody.appendChild(tr);
-  });
-
-  tbody.querySelectorAll('button[data-action]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const phash = btn.getAttribute('data-phash');
-      const action = btn.getAttribute('data-action');
-      if (action === 'revoke') revokeSession(phash);
-      else unblockSession(phash);
+    const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, password: adminPassword })
     });
-  });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Errore ${res.status}`);
+    return data;
+}
+
+function fmtTtl(sec) {
+    sec = Number(sec) || 0;
+    if (sec <= 0) return '∞';
+    if (sec >= 86400) return 'Permanente';
+    if (sec >= 3600) {
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        return `${h}h ${m}m`;
+    }
+    if (sec >= 60) return `${Math.floor(sec/60)}m ${sec%60}s`;
+    return `${sec}s`;
+}
+
+async function loadSessions() {
+    const tbody = document.getElementById('sessionsTable');
+    const empty = document.getElementById('emptyMsg');
+    const stats = document.getElementById('stats');
+    try {
+        const data = await callAdmin({ action: 'list' });
+        tbody.innerHTML = '';
+
+        if (!data.sessions || data.sessions.length === 0) {
+            empty.style.display = 'block';
+            stats.innerHTML = '<strong>0</strong> sessioni';
+            return;
+        }
+        empty.style.display = 'none';
+
+        const active = data.sessions.filter(s => !s.blocked).length;
+        const blocked = data.sessions.filter(s => s.blocked).length;
+        stats.innerHTML = `<strong>${active}</strong> attive · <strong>${blocked}</strong> bloccate`;
+
+        data.sessions.forEach(s => {
+            const tr = document.createElement('tr');
+
+            let ttlClass = 'ttl';
+            if (s.blocked) ttlClass += ' blocked';
+            else if (s.ttl < 10) ttlClass += ' low';
+
+            let displayId = '—';
+            if (!s.blocked && s.sessionId) {
+                let idStr = '';
+                if (typeof s.sessionId === 'object') {
+                    idStr = s.sessionId.sessionId || s.sessionId.deviceId || JSON.stringify(s.sessionId);
+                } else {
+                    idStr = String(s.sessionId);
+                }
+                displayId = idStr.slice(0, 16) + (idStr.length > 16 ? '…' : '');
+            }
+
+            const sessionCell = s.blocked
+                ? '<span class="mono">—</span>'
+                : `<span class="mono" title="${escapeHtml(displayId)}">${escapeHtml(displayId)}</span>`;
+
+            const statusCell = s.blocked
+                ? '<span class="status-tag blocked">BLOCCATO</span>'
+                : '<span class="status-tag active">ATTIVO</span>';
+
+            const actionCell = s.blocked
+                ? `<button class="success" data-action="unblock" data-phash="${escapeHtml(s.phash)}">Sblocca (Pulisci)</button>`
+                : `<button class="danger" data-action="revoke" data-phash="${escapeHtml(s.phash)}">Svuota (Kick)</button>`;
+
+            tr.innerHTML = `
+                <td class="mono">${escapeHtml(s.passwordPreview)}</td>
+                <td><span class="badge ${escapeHtml(s.label)}">${escapeHtml(s.label)}</span></td>
+                <td>${sessionCell}</td>
+                <td class="${ttlClass}">${fmtTtl(s.ttl)}</td>
+                <td>${statusCell}</td>
+                <td>${actionCell}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        tbody.querySelectorAll('button[data-action]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const phash = btn.getAttribute('data-phash');
+                const action = btn.getAttribute('data-action');
+                if (action === 'revoke') revokeSession(phash);
+                else unblockSession(phash);
+            });
+        });
+    } catch (err) {
+        if (err.message && /password|401|admin|errata/i.test(err.message)) {
+            showLogin('Sessione admin non valida o password errata');
+        } else {
+            console.error(err);
+            stats.innerHTML = `<span style="color: #ff6b6b;">❌ ${escapeHtml(err.message)}</span>`;
+        }
+    }
 }
 
 async function revokeSession(phash) {
-  if (!confirm('Svuotare questa sessione?\nL\'utente verrà disconnesso tra pochi secondi. Potrà rientrare subito dopo.')) return;
-  try {
-    await callAdmin({ action: 'revoke', phash });
-    await fetchSessions();
-  } catch (err) { alert('Errore: ' + err.message); }
+    if (!confirm('Svuotare questa sessione?\nL\'utente verrà disconnesso tra pochi secondi. Potrà rientrare subito dopo.')) return;
+    try {
+        await callAdmin({ action: 'revoke', phash });
+        await loadSessions();
+    } catch (err) { alert('Errore: ' + err.message); }
 }
 
 async function unblockSession(phash) {
-  if (!confirm('Pulire questa sessione? (Usato solo per sbloccare vecchi blocchi permanenti).')) return;
-  try {
-    await callAdmin({ action: 'unblock', phash });
-    await fetchSessions();
-  } catch (err) { alert('Errore: ' + err.message); }
+    if (!confirm('Pulire questa sessione? (Usato solo per sbloccare vecchi blocchi permanenti).')) return;
+    try {
+        await callAdmin({ action: 'unblock', phash });
+        await loadSessions();
+    } catch (err) { alert('Errore: ' + err.message); }
 }
 
 async function revokeAll() {
-  if (!confirm('Svuotare TUTTE le sessioni?\nTutti gli utenti verranno disconnessi, ma potranno rientrare subito.')) return;
-  try {
-    const r = await callAdmin({ action: 'revoke_all' });
-    alert(`Svuotate ${r.removed} sessioni`);
-    await fetchSessions();
-  } catch (err) { alert('Errore: ' + err.message); }
+    if (!confirm('Svuotare TUTTE le sessioni?\nTutti gli utenti verranno disconnessi, ma potranno rientrare subito.')) return;
+    try {
+        const r = await callAdmin({ action: 'revoke_all' });
+        alert(`Svuotate ${r.removed} sessioni`);
+        await loadSessions();
+    } catch (err) { alert('Errore: ' + err.message); }
 }
 
 function showLogin(msg) {
-  document.getElementById('loginBox').style.display = 'block';
-  document.getElementById('panel').style.display = 'none';
-  const e = document.getElementById('loginError');
-  e.textContent = msg || '';
-  e.style.display = msg ? 'block' : 'none';
-  if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
-  lastSessions = [];
-  lastFetchAt = null;
+    document.getElementById('loginBox').style.display = 'block';
+    document.getElementById('panel').style.display = 'none';
+    const e = document.getElementById('loginError');
+    e.textContent = msg || '';
+    e.style.display = msg ? 'block' : 'none';
+    if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
 }
 
 function showPanel() {
-  document.getElementById('loginBox').style.display = 'none';
-  document.getElementById('panel').style.display = 'block';
+    document.getElementById('loginBox').style.display = 'none';
+    document.getElementById('panel').style.display = 'block';
 }
 
 document.getElementById('loginBtn').addEventListener('click', async () => {
-  const pwd = document.getElementById('pwd').value.trim();
-  if (!pwd) return;
-  const btn = document.getElementById('loginBtn');
-  btn.disabled = true; btn.textContent = 'Verifica...';
-  adminPassword = pwd;
-  try {
-    await callAdmin({ action: 'list' });
-    showPanel();
-    await fetchSessions();
-    if (refreshInterval) clearInterval(refreshInterval);
-    refreshInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') fetchSessions();
-    }, 10000);
-  } catch (err) {
-    adminPassword = '';
-    const e = document.getElementById('loginError');
-    e.textContent = err.message;
-    e.style.display = 'block';
-  } finally {
-    btn.disabled = false; btn.textContent = 'Accedi';
-  }
+    const pwd = document.getElementById('pwd').value.trim();
+    if (!pwd) return;
+    const btn = document.getElementById('loginBtn');
+    btn.disabled = true; btn.textContent = 'Verifica...';
+    adminPassword = pwd;
+    try {
+        await callAdmin({ action: 'list' });
+        showPanel();
+        await loadSessions();
+        if (refreshInterval) clearInterval(refreshInterval);
+        refreshInterval = setInterval(() => {
+            if (document.visibilityState === 'visible') loadSessions();
+        }, 10000);
+    } catch (err) {
+        adminPassword = '';
+        const e = document.getElementById('loginError');
+        e.textContent = err.message;
+        e.style.display = 'block';
+    } finally {
+        btn.disabled = false; btn.textContent = 'Accedi';
+    }
 });
 
 document.getElementById('pwd').addEventListener('keypress', (e) => {
-  if (e.key === 'Enter') document.getElementById('loginBtn').click();
+    if (e.key === 'Enter') document.getElementById('loginBtn').click();
 });
 
-document.getElementById('refreshBtn').addEventListener('click', fetchSessions);
+document.getElementById('refreshBtn').addEventListener('click', loadSessions);
 document.getElementById('revokeAllBtn').addEventListener('click', revokeAll);
 document.getElementById('logoutBtn').addEventListener('click', () => {
-  adminPassword = '';
-  if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
-  document.getElementById('pwd').value = '';
-  document.getElementById('searchInput').value = '';
-  showLogin('');
+    adminPassword = '';
+    if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
+    document.getElementById('pwd').value = '';
+    showLogin('');
 });
-
-document.getElementById('searchInput').addEventListener('input', renderSessions);
-
-// Aggiorna live i contatori "Aperta da" ogni secondo
-setInterval(() => {
-  document.querySelectorAll('.age[data-start]').forEach(el => {
-    const start = Number(el.getAttribute('data-start'));
-    if (!start) return;
-    el.textContent = '⏱ ' + fmtDuration((Date.now() - start) / 1000);
-  });
-}, 1000);
 </script>
 </body>
 </html>
