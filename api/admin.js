@@ -104,44 +104,24 @@ export default async function handler(req, res) {
             for (const key of keys) {
                 const phash = String(key).replace(/^sess:/, '');
                 try {
-                    const [ttl, rawVal] = await Promise.all([
+                    const [ttl, sessionId] = await Promise.all([
                         kv.ttl(key),
                         kv.get(key)
                     ]);
                     
-                    if (rawVal === null) continue; 
+                    if (sessionId === null) continue; 
 
-                    const blocked = rawVal === BLOCKED_SENTINEL;
+                    const blocked = sessionId === BLOCKED_SENTINEL;
                     const info = pwdToInfo.get(phash);
                     
-                    let realSessionId = rawVal;
-                    let channel = null;
-                    let startedAt = null;
-
-                    // Prova a estrarre canale e data se il valore è un JSON (o un oggetto)
-                    if (!blocked && rawVal) {
-                        let parsed = rawVal;
-                        if (typeof rawVal === 'string' && rawVal.trim().startsWith('{')) {
-                            try { parsed = JSON.parse(rawVal); } catch (e) {}
-                        }
-                        
-                        if (typeof parsed === 'object' && parsed !== null) {
-                            realSessionId = parsed.sessionId || parsed.id || rawVal;
-                            channel = parsed.channel || parsed.canale || parsed.channelName || parsed.ch || null;
-                            startedAt = parsed.startedAt || parsed.openedAt || parsed.createdAt || parsed.startTime || parsed.opened_at || parsed.started_at || null;
-                        }
-                    }
-
                     sessions.push({
                         phash,
                         phashShort: phash.slice(0, 12) + '…',
-                        sessionId: blocked ? null : realSessionId,
+                        sessionId: blocked ? null : (sessionId || null),
                         blocked,
                         ttl: Number(ttl) || 0,
                         label: info?.label || 'unknown',
-                        passwordPreview: info?.preview || '(sconosciuta)',
-                        channel: channel,      // <-- Aggiunto
-                        startedAt: startedAt   // <-- Aggiunto
+                        passwordPreview: info?.preview || '(sconosciuta)'
                     });
                 } catch (e) {
                     console.error("Errore lettura chiave", key, e);
@@ -156,12 +136,14 @@ export default async function handler(req, res) {
             const phash = String(body.phash || '').trim();
             if (!/^[a-f0-9]{64}$/i.test(phash)) return res.status(400).json({ error: 'phash non valido' });
             
+            // Svuota: forza il logout (401) e scade dopo 15 secondi, così l'utente può rientrare subito dopo.
             await kv.set(`sess:${phash}`, 'KICKED_' + Date.now(), { ex: 15 });
             
             return res.status(200).json({ status: 'kicked', phash });
         }
 
         if (action === 'unblock') {
+            // Usato solo per pulire eventuali vecchi blocchi
             const phash = String(body.phash || '').trim();
             if (!/^[a-f0-9]{64}$/i.test(phash)) return res.status(400).json({ error: 'phash non valido' });
             await kv.del(`sess:${phash}`);
