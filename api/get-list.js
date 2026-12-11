@@ -181,6 +181,41 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 }
 
 // ============================================================
+// RIORDINO GRUPPI PRIME VIDEO: UCL -> Paramount + -> Prime Video -> altri
+// ============================================================
+function reorderPrimeVideoGroups(content) {
+    if (!content) return content;
+    const blocks = splitM3UBlocks(content);
+    if (blocks.length === 0) return content;
+
+    const uclBlocks = [];
+    const paramountBlocks = [];
+    const primeVideoBlocks = [];
+    const others = [];
+
+    for (const block of blocks) {
+        const g = getBlockGroup(block).trim().toLowerCase();
+
+        if (g === 'prime video ucl' || g === 'primevideoucl') {
+            uclBlocks.push(block);
+        } else if (g === 'paramount+' || g === 'paramount plus' || g === 'paramount') {
+            paramountBlocks.push(block);
+        } else if (g === 'prime video' || g === 'primevideo') {
+            primeVideoBlocks.push(block);
+        } else {
+            others.push(block);
+        }
+    }
+
+    return blocksToContent([
+        ...uclBlocks,
+        ...paramountBlocks,
+        ...primeVideoBlocks,
+        ...others
+    ]);
+}
+
+// ============================================================
 // PROXY LOGIC
 // ============================================================
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
@@ -196,13 +231,17 @@ function getChannelMeta(extinf) {
     const isDaznNeroZoneCategory = groupLower === 'dazn nerozone';
     const isDaznSTCategory = groupLower === 'dazn st' || gN === 'daznst';
     const isDaznLineariCategory = groupLower === 'dazn lineari' || gN === 'daznlineari';
-    return { group, name, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory, isDaznLineariCategory };
+    const isPrimeVideoUclCategory = groupLower === 'prime video ucl' || gN === 'primevideoucl';
+    return { group, name, gN, nN, isDaznNeroZoneCategory, isDaznSTCategory, isDaznLineariCategory, isPrimeVideoUclCategory };
 }
 
 function shouldUseMainProxy(extinf, url) {
     if (!url || url.includes('.workers.dev/')) return false;
 
-    const { nN, isDaznSTCategory, isDaznLineariCategory } = getChannelMeta(extinf);
+    const { nN, isDaznSTCategory, isDaznLineariCategory, isPrimeVideoUclCategory } = getChannelMeta(extinf);
+
+    // PRIME VIDEO UCL: usa sempre il proxy principale
+    if (isPrimeVideoUclCategory) return true;
 
     // DAZN ST: nessun proxy, stream diretta
     if (isDaznSTCategory) return false;
@@ -456,7 +495,7 @@ export default async function handler(req, res) {
             d1Ev: "", 
             d1Rest: applyDazn1LogoOverride(dazn1Content),
             pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(primevideoSplit.others), 
+            pvOther: applyDazn1LogoOverride(reorderPrimeVideoGroups(primevideoSplit.others)),
             swiss: applyDazn1LogoOverride(daznSwissContent), 
             como: applyDazn1LogoOverride(comotvContent)
         };
@@ -509,4 +548,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-    }
+                                   }
