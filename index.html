@@ -186,26 +186,6 @@
             font-family: 'Formula1 Display Bold', 'Inter', sans-serif;
             white-space: nowrap;
         }
-
-        #debug-toggle-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            padding: 8px 12px;
-            background: #21262d;
-            color: #f1e05a;
-            border: 1px solid #30363d;
-            border-radius: 25px;
-            font-weight: 700;
-            font-size: 12px;
-            text-transform: uppercase;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            font-family: 'Formula1 Display Bold', 'Inter', sans-serif;
-            white-space: nowrap;
-        }
-        #debug-toggle-btn:hover { background: #30363d; }
-        #debug-toggle-btn.active { background: #da3633; color: white; border-color: #da3633; }
         
         #tv-mode-btn {
             display: inline-flex;
@@ -284,7 +264,6 @@
             }
             #chan-count { font-size: 11px; padding: 4px 8px; }
             #logout-btn { padding: 6px 10px; font-size: 11px; }
-            #debug-toggle-btn { padding: 6px 8px; font-size: 10px; }
         }
         
         .player-container { 
@@ -664,79 +643,6 @@
             .cat-hide-btn { width: 24px; height: 24px; }
             .cat-hide-btn svg { width: 13px; height: 13px; }
         }
-
-        /* ============================================================ */
-        /* PANNELLO DEBUG                                               */
-        /* ============================================================ */
-        #debug-panel {
-            position: fixed;
-            bottom: 0;
-            right: 0;
-            width: 520px;
-            max-width: 100vw;
-            max-height: 55vh;
-            background: rgba(10, 12, 16, 0.97);
-            border-top-left-radius: 10px;
-            border-top-right-radius: 10px;
-            border: 1px solid #30363d;
-            border-bottom: none;
-            z-index: 999998;
-            display: none;
-            flex-direction: column;
-            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-            font-size: 11px;
-            box-shadow: 0 -4px 20px rgba(0,0,0,0.6);
-        }
-        #debug-panel.active { display: flex; }
-        #debug-header {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            padding: 6px 10px;
-            background: #161b22;
-            border-bottom: 1px solid #30363d;
-            color: #f1e05a;
-            font-weight: bold;
-            font-size: 12px;
-            font-family: 'Formula1 Display Bold', 'Inter', sans-serif;
-            border-top-left-radius: 10px;
-            border-top-right-radius: 10px;
-            user-select: none;
-        }
-        #debug-header .spacer { flex: 1; }
-        #debug-header button {
-            background: #21262d;
-            color: #c9d1d9;
-            border: 1px solid #30363d;
-            border-radius: 4px;
-            padding: 3px 9px;
-            font-size: 11px;
-            cursor: pointer;
-            font-family: inherit;
-            transition: background 0.15s;
-        }
-        #debug-header button:hover { background: #30363d; }
-        #debug-body {
-            flex: 1;
-            overflow-y: auto;
-            padding: 4px 8px;
-            color: #c9d1d9;
-            line-height: 1.45;
-            white-space: pre-wrap;
-            word-break: break-all;
-            scrollbar-width: thin;
-            scrollbar-color: #30363d #0a0c10;
-        }
-        #debug-body::-webkit-scrollbar { width: 8px; }
-        #debug-body::-webkit-scrollbar-track { background: #0a0c10; }
-        #debug-body::-webkit-scrollbar-thumb { background: #30363d; border-radius: 4px; }
-        .debug-line { padding: 1px 0; border-bottom: 1px solid rgba(48,54,61,0.3); }
-        .debug-line.debug-err { color: #ff7b72; font-weight: 600; }
-        .debug-line.debug-drm { color: #f1e05a; }
-        .debug-line.debug-net { color: #79c0ff; }
-        .debug-line.debug-iframe { color: #d2a8ff; }
-        .debug-line.debug-track { color: #7ee787; }
-        .debug-line.debug-evt { color: #8b949e; }
     </style>
 </head>
 <body>
@@ -765,7 +671,6 @@
                 <input type="text" id="search-input" placeholder="Cerca canali o categorie...">
             </div>
             <div id="header-right">
-                <button id="debug-toggle-btn" title="Mostra/nascondi pannello debug">🐛 Debug</button>
                 <button id="tv-mode-btn" title="Modalità TV">📺 TV Mode</button>
                 <div id="chan-count">Caricamento...</div>
                 <button id="logout-btn" title="Esci dall'account">Logout</button>
@@ -834,17 +739,6 @@
 
     </div>
 
-    <div id="debug-panel">
-        <div id="debug-header">
-            <span>🐛 DEBUG</span>
-            <span class="spacer"></span>
-            <button id="debug-clear">Clear</button>
-            <button id="debug-copy">Copy</button>
-            <button id="debug-close">✕</button>
-        </div>
-        <div id="debug-body"></div>
-    </div>
-
 <script type="module">
 const SESSION_ID = Date.now().toString() + Math.random().toString(36).slice(2);
 const SESSION_ALERT_KEY = 'tv_dashboard_session_alert';
@@ -859,195 +753,6 @@ let favoriteIds = new Set(JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]'
 let hiddenCats = new Set(JSON.parse(localStorage.getItem(HIDDEN_CATS_KEY) || '[]'));
 let allChannels = [];
 let tvChannelListAll = [];
-
-// ============================================================
-// PANNELLO DEBUG
-// ============================================================
-const DEBUG_MAX_LINES = 600;
-let debugLines = [];
-let debugVisible = false;
-
-const SHAKA_ERR_CAT = { 1:'NETWORK', 2:'TEXT', 3:'MEDIA', 4:'MANIFEST', 5:'STREAMING', 6:'DRM', 7:'PLAYER', 8:'CAST', 9:'STORAGE' };
-
-function shakaErrToString(err) {
-    if (!err) return '';
-    const cat = SHAKA_ERR_CAT[err.category] || ('CAT' + err.category);
-    const code = err.code !== undefined ? err.code : '?';
-    let msg = err.message || '';
-    if (!msg && err.data && err.data.length) {
-        try { msg = typeof err.data[0] === 'string' ? err.data[0] : JSON.stringify(err.data[0]); } catch { msg = String(err.data[0]); }
-    }
-    return `${cat}/${code}${msg ? ': ' + msg : ''}`;
-}
-
-function debugLog(cat, msg, data) {
-    const time = new Date().toLocaleTimeString('it-IT', {hour12:false});
-    let line = `[${time}] [${cat}] ${msg}`;
-    if (data !== undefined) {
-        try { line += ' ' + (typeof data === 'string' ? data : JSON.stringify(data)); }
-        catch (e) { line += ' ' + String(data); }
-    }
-    debugLines.push(line);
-    if (debugLines.length > DEBUG_MAX_LINES) debugLines.shift();
-    renderDebugPanel();
-    if (cat === 'ERR') console.error(line);
-    else console.log(line);
-}
-
-function renderDebugPanel() {
-    if (!debugVisible) return;
-    const body = document.getElementById('debug-body');
-    if (!body) return;
-    body.innerHTML = '';
-    const frag = document.createDocumentFragment();
-    const start = Math.max(0, debugLines.length - DEBUG_MAX_LINES);
-    for (let i = start; i < debugLines.length; i++) {
-        const line = debugLines[i];
-        const div = document.createElement('div');
-        div.className = 'debug-line';
-        if (line.includes('[ERR]')) div.classList.add('debug-err');
-        else if (line.includes('[DRM]')) div.classList.add('debug-drm');
-        else if (line.includes('[NET]')) div.classList.add('debug-net');
-        else if (line.includes('[IFRAME]')) div.classList.add('debug-iframe');
-        else if (line.includes('[TRACK]')) div.classList.add('debug-track');
-        else if (line.includes('[EVT]')) div.classList.add('debug-evt');
-        div.textContent = line;
-        frag.appendChild(div);
-    }
-    body.appendChild(frag);
-    body.scrollTop = body.scrollHeight;
-}
-
-function toggleDebugPanel() {
-    debugVisible = !debugVisible;
-    const panel = document.getElementById('debug-panel');
-    const btn = document.getElementById('debug-toggle-btn');
-    if (debugVisible) {
-        panel.classList.add('active');
-        btn.classList.add('active');
-        renderDebugPanel();
-    } else {
-        panel.classList.remove('active');
-        btn.classList.remove('active');
-    }
-}
-
-function clearDebug() {
-    debugLines = [];
-    debugLog('INFO', '--- Debug cleared ---');
-}
-
-async function copyDebug() {
-    const txt = debugLines.join('\n');
-    try {
-        await navigator.clipboard.writeText(txt);
-        debugLog('INFO', `Copied ${debugLines.length} lines to clipboard`);
-    } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = txt;
-        ta.style.position = 'fixed'; ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand('copy'); } catch {}
-        document.body.removeChild(ta);
-        debugLog('INFO', `Copied (fallback) ${debugLines.length} lines`);
-    }
-}
-
-function attachDebugHooks(player, label) {
-    if (!player) return;
-    debugLog('INFO', `Attach hooks on ${label}`);
-
-    player.addEventListener('error', (e) => {
-        const err = e.detail || e;
-        debugLog('ERR', `${label} player error`, {
-            str: shakaErrToString(err),
-            category: SHAKA_ERR_CAT[err.category] || err.category,
-            code: err.code,
-            severity: err.severity
-        });
-    });
-
-    player.addEventListener('loaded', () => {
-        try {
-            const drm = player.drmInfo();
-            if (drm) {
-                debugLog('DRM', `${label} manifest loaded`, {
-                    keySystem: drm.keySystem,
-                    initDataTypes: drm.initDataTypes,
-                    hasInitData: !!(drm.initData && drm.initData.length)
-                });
-            } else {
-                debugLog('DRM', `${label} manifest loaded, NO DRM info`);
-            }
-        } catch (e) {
-            debugLog('DRM', `${label} loaded (drmInfo threw)`, String(e));
-        }
-    });
-
-    player.addEventListener('trackschanged', () => {
-        try {
-            const variants = player.getVariantTracks();
-            const audio = player.getAudioLanguagesAndRoles();
-            const text = player.getTextTracks();
-            debugLog('TRACK', `${label} tracks`, {
-                variants: variants.length,
-                audio: audio.length,
-                audioLangs: audio.map(t => t.language),
-                text: text.length
-            });
-        } catch (e) {}
-    });
-
-    player.addEventListener('adaptation', () => {
-        try {
-            const active = player.getVariantTracks().find(t => t.active);
-            if (active) debugLog('TRACK', `${label} adapting`, {
-                w: active.width, h: active.height, bw: active.bandwidth, codecs: active.codecs
-            });
-        } catch (e) {}
-    });
-
-    player.addEventListener('streaming', () => {
-        debugLog('EVT', `${label} streaming started`);
-    });
-
-    try {
-        const net = player.getNetworkingEngine();
-        if (net && !net._debugHooked) {
-            net._debugHooked = true;
-            const TYPE_NAMES = { 0:'MANIFEST', 1:'SEGMENT', 2:'LICENSE', 3:'APP', 4:'TIMING', 5:'SERVER_CERT' };
-            net.registerRequestFilter((type, request) => {
-                const typeName = TYPE_NAMES[type] || ('TYPE' + type);
-                const url = (request.uris && request.uris[0]) || '';
-                if (type === 0 || type === 2 || type === 5) {
-                    debugLog('NET', `${label} REQ ${typeName}`, url.slice(0, 260));
-                }
-            });
-            net.registerResponseFilter((type, response) => {
-                const typeName = TYPE_NAMES[type] || ('TYPE' + type);
-                if (type === 0 || type === 2 || type === 5) {
-                    debugLog('NET', `${label} RES ${typeName}`, { bytes: response.data ? response.data.byteLength : 0 });
-                }
-            });
-        }
-    } catch (e) {
-        debugLog('INFO', `${label} net hook failed`, String(e));
-    }
-}
-
-document.getElementById('debug-toggle-btn').addEventListener('click', toggleDebugPanel);
-document.getElementById('debug-clear').addEventListener('click', clearDebug);
-document.getElementById('debug-copy').addEventListener('click', copyDebug);
-document.getElementById('debug-close').addEventListener('click', toggleDebugPanel);
-
-// Auto-enable via ?debug=1
-if (new URLSearchParams(location.search).get('debug') === '1') {
-    setTimeout(() => { if (!debugVisible) toggleDebugPanel(); }, 200);
-}
-
-debugLog('INFO', `App boot, sessionId=${SESSION_ID.slice(0, 8)}`);
-// ============================================================
 
 // --- SINCRONIZZAZIONE SCHEDE ---
 window.addEventListener('storage', (e) => {
@@ -1274,8 +979,7 @@ async function loadEPG() {
         });
         for (const [key, programs] of epgChannels.entries()) { programs.sort((a, b) => a.start - b.start); }
         epgReady = true;
-        debugLog('INFO', `EPG loaded, ${epgChannels.size} keys`);
-    } catch (error) { epgReady = false; debugLog('ERR', `EPG load failed`, String(error)); }
+    } catch (error) { epgReady = false; }
 }
 function getAliasesForChannel(ch) {
     const aliases = []; const normName = normalizeName(ch.name);
@@ -1525,7 +1229,6 @@ function enterTvMode() {
     if (mainPlayer) { mainPlayer.unload(); mainVideo.pause(); }
     tvModeVideoContainer.querySelector('iframe')?.remove(); activeIframe = null; tvIframeExitBtn.style.display = 'none'; tvExitBtn.style.display = 'none'; tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none';
     tvVideo.style.display = 'block'; tvVideo.src = ''; tvVideo.autoplay = true; tvPlayer = new shaka.Player(tvVideo);
-    attachDebugHooks(tvPlayer, 'TV');
     tvPlayer.addEventListener('streaming', () => { if (tvPlayer.isLive()) { const seekRange = tvPlayer.seekRange(); if (seekRange && isFinite(seekRange.end)) tvPlayer.getMediaElement().currentTime = seekRange.end; } });
     if (currentChannelIndex >= 0 && currentChannelIndex < tvChannelListAll.length) loadChannelInTv(currentChannelIndex);
     else if (tvChannelListAll.length > 0) { currentChannelIndex = 0; loadChannelInTv(0); }
@@ -1631,7 +1334,6 @@ function autoSelectItalianAudio() {
 function loadChannelInTv(index) {
     const ch = tvChannelListAll[index]; if (!ch) return;
     currentChannelIndex = index; const token = ++channelLoadToken;
-    debugLog('INFO', `TV ▶ channel`, { idx: index, name: ch.name, group: ch.group, url: (ch.url || '').slice(0, 160), drm: ch.drm, drmKeys: ch.drm ? Object.keys(ch.drm).length : 0 });
 
     if (activeIframe) { activeIframe.remove(); activeIframe = null; tvIframeExitBtn.style.display = 'none'; tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none'; }
     tvVideo.style.display = 'block'; tvExitBtn.style.display = 'none';
@@ -1646,7 +1348,6 @@ function loadChannelInTv(index) {
         tvVideo.style.display = 'none'; if (tvPlayer) tvPlayer.unload();
         const src = buildIframeSrc(ch);
         if (src) {
-            debugLog('IFRAME', `TV iframe load`, { name: ch.name, group: ch.group, src: src.slice(0, 500) });
             const iframe = document.createElement('iframe'); iframe.setAttribute('scrolling', 'no'); iframe.setAttribute('allowfullscreen', ''); iframe.setAttribute('allow', 'autoplay; encrypted-media; fullscreen'); iframe.src = src;
             iframe.style.cssText = 'position:absolute; top:0; left:0; width:100%; height:100%; border:0; z-index:10;';
             tvModeVideoContainer.appendChild(iframe); activeIframe = iframe; tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none'; tvIframeExitBtn.style.display = 'none'; tvExitBtn.style.display = 'none';
@@ -1654,34 +1355,19 @@ function loadChannelInTv(index) {
             iframe.addEventListener('load', () => { startIframeLiveLoop(iframe); setTimeout(() => { tvModeOverlay.focus(); iframe.blur(); }, 2000); });
             startIframeLiveLoop(iframe);
             iframe.addEventListener('focus', () => { setTimeout(() => { tvModeOverlay.focus(); iframe.blur(); }, 50); });
-        } else {
-            debugLog('ERR', `TV iframe src null (kid/key/url mancanti)`, { name: ch.name, hasDrm: !!(ch.drm && Object.keys(ch.drm).length), hasUrl: !!ch.url });
         }
         return;
     }
     tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none';
     tvPlayer.configure({ drm: {} });
-    if (ch.drm && Object.keys(ch.drm).length > 0) {
-        debugLog('DRM', `TV clearKeys applied`, ch.drm);
-        tvPlayer.configure({ drm: { clearKeys: ch.drm } });
-    }
+    if (ch.drm && Object.keys(ch.drm).length > 0) tvPlayer.configure({ drm: { clearKeys: ch.drm } });
     if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) tvPlayer.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
     else tvPlayer.configure({ streaming: { customHttpHeaders: {} } });
     tvPlayer.load(ch.url).then(() => {
         if (token !== channelLoadToken) return;
-        debugLog('INFO', `TV load OK`, ch.name);
         if (tvPlayer.isLive()) { const seekRange = tvPlayer.seekRange(); if (seekRange && isFinite(seekRange.end)) tvPlayer.getMediaElement().currentTime = seekRange.end; }
         autoSelectItalianAudio(); buildAudioList();
-    }).catch(err => {
-        debugLog('ERR', `TV load FAILED`, {
-            name: ch.name,
-            shaka: shakaErrToString(err),
-            category: SHAKA_ERR_CAT[err.category] || err.category,
-            code: err.code,
-            message: err.message || String(err)
-        });
-        if (token === channelLoadToken) showOsd({ number: index + 1, name: ch.name, logo: ch.logo, program: 'Errore', time: '', progress: 0 });
-    });
+    }).catch(err => { console.error('Errore caricamento TV:', err); if (token === channelLoadToken) showOsd({ number: index + 1, name: ch.name, logo: ch.logo, program: 'Errore', time: '', progress: 0 }); });
 }
 function showOsd(data) {
     document.getElementById('tv-osd-num').textContent = data.number ? `${data.number}.` : '';
@@ -2011,7 +1697,6 @@ async function attemptLogin(psw, isAuto = false) {
             document.getElementById('mainBody').style.display = "flex";
         }
         
-        debugLog('INFO', `Login OK, M3U size=${m3uData.length} bytes`);
         startHeartbeat(psw);
         loadEPG();
         init(m3uData);
@@ -2063,15 +1748,12 @@ async function reloadPlaylist() {
         if (!response.ok) { const errorData = await response.json().catch(() => ({})); alert(errorData.error || "Errore nel recupero della playlist"); return; }
         const data = await response.json();
         const m3uData = decodeBase64UTF8(data.m3u);
-        debugLog('INFO', `Playlist reloaded, size=${m3uData.length}`);
-        if (lastM3UData && m3uData === lastM3UData) debugLog('INFO', `Playlist IDENTICA alla precedente`);
         lastM3UData = m3uData;
         document.getElementById('main-list').innerHTML = '';
         allChannels = []; tvChannelListAll = [];
         init(m3uData);
     } catch (err) {
         console.error('Errore aggiorna playlist:', err);
-        debugLog('ERR', `Reload failed`, String(err));
         alert("Errore di rete durante l'aggiornamento");
     } finally {
         btn.disabled = false; btn.querySelector('.reload-icon').textContent = '🔄';
@@ -2088,7 +1770,6 @@ async function init(m3uContent) {
     const playerContainer = document.querySelector('.player-container');
 
     player.configure({ streaming: { jumpLargeGaps: true } });
-    attachDebugHooks(player, 'MAIN');
 
     function heartSVG() { return `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path class="heart-outline" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`; }
 
@@ -2109,7 +1790,6 @@ async function init(m3uContent) {
         card.addEventListener('click', async () => {
             document.querySelectorAll('.channel-card').forEach(c => c.classList.remove('active'));
             card.classList.add('active');
-            debugLog('INFO', `MAIN ▶ channel`, { name: ch.name, group: ch.group, url: (ch.url || '').slice(0, 160), drm: ch.drm, drmKeys: ch.drm ? Object.keys(ch.drm).length : 0, hasHeaders: !!(ch.streamHeaders && Object.keys(ch.streamHeaders).length) });
             if (expiryDiv) {
                 const expiry = ch.expiry;
                 expiryDiv.textContent = expiry ? `⏳ ${expiry === "Scaduto" ? "Scaduto" : `Scade il: ${expiry}`}` : '';
@@ -2119,45 +1799,23 @@ async function init(m3uContent) {
             if (shouldUseIframe(ch)) {
                 const src = buildIframeSrc(ch);
                 if (src) {
-                    debugLog('IFRAME', `MAIN iframe load`, { name: ch.name, group: ch.group, src: src.slice(0, 500) });
                     const iframeContainer = document.createElement('div'); iframeContainer.className = 'iframe-container active';
                     const iframe = document.createElement('iframe'); iframe.id = 'drm-iframe'; iframe.setAttribute('scrolling', 'no'); iframe.setAttribute('allowfullscreen', ''); iframe.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
                     iframe.src = src; iframeContainer.appendChild(iframe); playerContainer.appendChild(iframeContainer);
                     await player.unload();
                     iframe.addEventListener('load', () => { startIframeLiveLoop(iframe); }); startIframeLiveLoop(iframe);
-                } else {
-                    debugLog('ERR', `MAIN iframe src null (kid/key/url mancanti)`, { name: ch.name, hasDrm: !!(ch.drm && Object.keys(ch.drm).length), hasUrl: !!ch.url });
-                    alert("Canale non valido per iframe DRM");
-                }
+                } else alert("Canale non valido per iframe DRM");
                 window.scrollTo({ top: 0, behavior: 'smooth' }); return;
             }
-            try {
-                if (ch.drm && Object.keys(ch.drm).length > 0) {
-                    debugLog('DRM', `MAIN clearKeys applied`, ch.drm);
-                    player.configure({ drm: { clearKeys: ch.drm } });
-                } else {
-                    player.configure({ drm: { clearKeys: {} } });
-                }
-                if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) player.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
-                else player.configure({ streaming: { customHttpHeaders: {} } });
-            } catch (cfgErr) {
-                debugLog('ERR', `MAIN configure failed`, String(cfgErr));
-            }
+            player.configure({ drm: { clearKeys: ch.drm || {} } });
+            if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) player.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
+            else player.configure({ streaming: { customHttpHeaders: {} } });
             player.load(ch.url).then(() => {
-                debugLog('INFO', `MAIN load OK`, ch.name);
                 if (player.isLive()) { const seek = player.seekRange(); if (seek && isFinite(seek.end)) video.currentTime = seek.end; }
                 const tracks = player.getAudioLanguagesAndRoles();
                 const italianTrack = tracks.find(t => t.language && (t.language.toLowerCase().startsWith('it') || t.language.toLowerCase() === 'ita') || (t.label && t.label.toLowerCase().includes('ital')));
                 if (italianTrack) { try { player.selectAudioLanguage(italianTrack.language); } catch(e) {} }
-            }).catch(err => {
-                debugLog('ERR', `MAIN load FAILED`, {
-                    name: ch.name,
-                    shaka: shakaErrToString(err),
-                    category: SHAKA_ERR_CAT[err.category] || err.category,
-                    code: err.code,
-                    message: err.message || String(err)
-                });
-            });
+            }).catch(err => { console.error('Errore player principale:', err); });
             window.scrollTo({ top: 0, behavior: 'smooth' });
         });
         return card;
@@ -2200,11 +1858,6 @@ async function init(m3uContent) {
             const parsed = parseDrmLicenseValue(rawVal);
             if (parsed) {
                 currentChannel.drm = parsed;
-                const nKeys = Object.keys(parsed).length;
-                if (nKeys > 1) debugLog('DRM', `multi-key parsed (${nKeys} keys)`, Object.keys(parsed));
-            } else if (rawVal && rawVal.includes('://')) {
-                // URL license server: non è ClearKey, lo ignoriamo (Shaka lo gestisce altrove se serve)
-                debugLog('DRM', `license_key is a URL, skipped for clearKeys`, rawVal.slice(0, 80));
             }
         } 
         else if (line.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) {
@@ -2245,7 +1898,6 @@ async function init(m3uContent) {
     }
 
     countHeader.innerText = loadedCount + " CANALI";
-    debugLog('INFO', `M3U parsed, ${loadedCount} channels`);
     renderFavorites();
     sortCategories();
     
