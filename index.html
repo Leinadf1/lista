@@ -535,11 +535,67 @@
         .category-title { 
             font-size: 16px; color: #f1e05a; margin-bottom: 20px; 
             font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
-            display: flex; align-items: center;
+            display: flex; align-items: center; gap: 8px;
         }
         .category-title::before {
             content: ""; display: inline-block; width: 4px; height: 18px;
-            background: #58a6ff; margin-right: 12px; border-radius: 2px;
+            background: #58a6ff; margin-right: 4px; border-radius: 2px;
+            transition: background 0.2s ease;
+            flex-shrink: 0;
+        }
+
+        /* --- Bottone nascondi categoria --- */
+        .cat-hide-btn {
+            margin-left: auto;
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            color: #8b949e;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            flex-shrink: 0;
+            outline: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .cat-hide-btn:hover {
+            background: #da3633;
+            border-color: #da3633;
+            color: #ffffff;
+            transform: scale(1.08);
+            box-shadow: 0 4px 10px rgba(218, 54, 51, 0.35);
+        }
+        .cat-hide-btn:active {
+            transform: scale(0.94);
+        }
+        .cat-hide-btn svg {
+            width: 17px;
+            height: 17px;
+            display: block;
+        }
+
+        /* Stato categoria nascosta */
+        .category-container.category-hidden .category-title {
+            opacity: 0.6;
+        }
+        .category-container.category-hidden .category-title::before {
+            background: #6e7681;
+        }
+        .category-container.category-hidden .cat-hide-btn {
+            background: #1a4d2a;
+            border-color: #238636;
+            color: #3fb950;
+        }
+        .category-container.category-hidden .cat-hide-btn:hover {
+            background: #238636;
+            border-color: #2ea043;
+            color: #ffffff;
+            box-shadow: 0 4px 10px rgba(35, 134, 54, 0.35);
         }
 
         .grid { 
@@ -583,6 +639,8 @@
             body { padding: 10px; }
             .fav-heart { width: 22px; height: 22px; top: 2px; right: 2px; }
             .epg-btn { width: 32px; height: 32px; font-size: 22px; }
+            .cat-hide-btn { width: 28px; height: 28px; }
+            .cat-hide-btn svg { width: 15px; height: 15px; }
         }
     </style>
 </head>
@@ -678,10 +736,9 @@
             </div>
         </div>
 
-    </div> <!-- Fine mainBody -->
+    </div>
 
 <script type="module">
-// Genera un ID univoco per questa specifica scheda
 const SESSION_ID = Date.now().toString() + Math.random().toString(36).slice(2);
 const SESSION_ALERT_KEY = 'tv_dashboard_session_alert';
 
@@ -690,12 +747,13 @@ let heartbeatInterval;
 let lastM3UData = null;
 const FAVORITES_KEY = 'favoriteChannels';
 const AUTH_STORAGE_KEY = 'tv_dashboard_password';
+const HIDDEN_CATS_KEY = 'hiddenCategories';
 let favoriteIds = new Set(JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]'));
+let hiddenCats = new Set(JSON.parse(localStorage.getItem(HIDDEN_CATS_KEY) || '[]'));
 let allChannels = [];
 let tvChannelListAll = [];
 
-// --- SINCRONIZZAZIONE SCHEDE (Stesso Browser) ---
-// La scheda già attiva rimane aperta; se un'altra scheda rileva la sessione occupata, mostra l'avviso
+// --- SINCRONIZZAZIONE SCHEDE ---
 window.addEventListener('storage', (e) => {
     if (e.key === SESSION_ALERT_KEY) {
         const data = JSON.parse(e.newValue || '{}');
@@ -712,7 +770,7 @@ window.addEventListener('storage', (e) => {
     }
 });
 
-const IFRAME_GROUPS = ['PRIME VIDEO', 'DAZN PRIMEVIDEO DE', 'PRIME VIDEO UCL'];
+const IFRAME_GROUPS = ['PRIME VIDEO', 'PRIME VIDEO UCL', 'DAZN PRIMEVIDEO DE'];
 
 function shouldUseIframe(ch) {
     const groupName = (ch.group || '').toUpperCase().trim();
@@ -742,7 +800,6 @@ function buildIframeSrc(ch) {
 
 function sendIframeLive(iframe) {
     if (!iframe || !iframe.contentWindow) return;
-
     const messages = [
         { type: 'seek', value: 'live' },
         { type: 'seekToLive' },
@@ -759,11 +816,8 @@ function sendIframeLive(iframe) {
         { method: 'live' },
         { event: 'live' }
     ];
-
     messages.forEach(msg => {
-        try {
-            iframe.contentWindow.postMessage(msg, '*');
-        } catch (e) {}
+        try { iframe.contentWindow.postMessage(msg, '*'); } catch (e) {}
     });
 }
 
@@ -773,17 +827,67 @@ function startIframeLiveLoop(iframe) {
     const maxAttempts = 20;
     const interval = setInterval(() => {
         if (!activeIframe || activeIframe !== iframe || attempts >= maxAttempts) {
-            clearInterval(interval);
-            return;
+            clearInterval(interval); return;
         }
-        sendIframeLive(iframe);
-        attempts++;
+        sendIframeLive(iframe); attempts++;
     }, 500);
-
     setTimeout(() => sendIframeLive(iframe), 100);
     setTimeout(() => sendIframeLive(iframe), 800);
     setTimeout(() => sendIframeLive(iframe), 1500);
     setTimeout(() => sendIframeLive(iframe), 3000);
+}
+
+// -------------------- HIDE / SHOW CATEGORY --------------------
+function eyeVisibleSVG() {
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+}
+function eyeHiddenSVG() {
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+}
+
+function applyCategoryVisibility(container, catName, btn) {
+    const grid = container.querySelector('.grid');
+    if (!grid) return;
+    const isHidden = hiddenCats.has(catName);
+    if (isHidden) {
+        grid.style.display = 'none';
+        container.classList.add('category-hidden');
+        btn.innerHTML = eyeHiddenSVG();
+        btn.title = 'Mostra categoria';
+        btn.setAttribute('aria-label', 'Mostra categoria');
+    } else {
+        grid.style.display = '';
+        container.classList.remove('category-hidden');
+        btn.innerHTML = eyeVisibleSVG();
+        btn.title = 'Nascondi categoria';
+        btn.setAttribute('aria-label', 'Nascondi categoria');
+    }
+}
+
+function addHideButtonToCategory(container) {
+    const title = container.querySelector('.category-title');
+    if (!title) return;
+    if (title.querySelector('.cat-hide-btn')) return;
+
+    const catName = (container.dataset.catName || title.textContent || '').trim();
+    container.dataset.catName = catName;
+
+    const btn = document.createElement('button');
+    btn.className = 'cat-hide-btn';
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Nascondi categoria');
+
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (hiddenCats.has(catName)) hiddenCats.delete(catName);
+        else hiddenCats.add(catName);
+        localStorage.setItem(HIDDEN_CATS_KEY, JSON.stringify(Array.from(hiddenCats)));
+        applyCategoryVisibility(container, catName, btn);
+    });
+
+    title.appendChild(btn);
+    applyCategoryVisibility(container, catName, btn);
 }
 
 // -------------------- EPG --------------------
@@ -1097,9 +1201,6 @@ function requestFullscreen() {
         });
     }
 }
-// Raggruppa i canali per categoria mantenendo l'ordine di prima apparizione dei gruppi.
-// Evita che in modalità TV lo stesso gruppo compaia in più "blocchi" separati
-// quando l'API restituisce i canali non contigui (es. Sky Voices).
 function groupChannelsByCategory(channels) {
     const groups = new Map();
     const order = [];
@@ -1114,25 +1215,11 @@ function groupChannelsByCategory(channels) {
 }
 function enterTvMode() {
     tvModeActive = true; exitingTv = false;
-
-    // Salva i riferimenti ai canali correnti per rimappare gli indici dopo il raggruppamento
-    const currentCh = (currentChannelIndex >= 0 && currentChannelIndex < allChannels.length)
-        ? allChannels[currentChannelIndex] : null;
-    const lastCh = (lastChannelIndex >= 0 && lastChannelIndex < allChannels.length)
-        ? allChannels[lastChannelIndex] : null;
-
-    // Raggruppa i canali per categoria (ordine di prima apparizione dei gruppi)
+    const currentCh = (currentChannelIndex >= 0 && currentChannelIndex < allChannels.length) ? allChannels[currentChannelIndex] : null;
+    const lastCh = (lastChannelIndex >= 0 && lastChannelIndex < allChannels.length) ? allChannels[lastChannelIndex] : null;
     tvChannelListAll = groupChannelsByCategory(allChannels);
-
-    // Rimappa gli indici al nuovo ordine
-    if (currentCh) {
-        const idx = tvChannelListAll.indexOf(currentCh);
-        if (idx >= 0) currentChannelIndex = idx;
-    }
-    if (lastCh) {
-        const idx = tvChannelListAll.indexOf(lastCh);
-        if (idx >= 0) lastChannelIndex = idx;
-    }
+    if (currentCh) { const idx = tvChannelListAll.indexOf(currentCh); if (idx >= 0) currentChannelIndex = idx; }
+    if (lastCh) { const idx = tvChannelListAll.indexOf(lastCh); if (idx >= 0) lastChannelIndex = idx; }
 
     document.getElementById('main-list').style.display = 'none'; document.getElementById('expiry-info').style.display = 'none';
     document.getElementById('epg-info').style.display = 'none'; document.querySelector('.player-container').style.display = 'none'; document.getElementById('header').style.display = 'none';
@@ -1439,21 +1526,18 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function getExpiryFromUrl(url) {
-    // Formato 1: parametro e~<timestamp>
     let match = url.match(/e~(\d+)/);
     if (match) {
         const ts = parseInt(match[1]) * 1000; const now = Date.now();
         if (now > ts) return "Scaduto";
         return new Date(ts).toLocaleString('it-IT', { timeZone: 'Europe/Rome' });
     }
-    // Formato 2 (NUOVO): token Akamai/DAZN tipo  ...~exp%3D1796492106~...  oppure  ...&exp=1796492106&...
     match = url.match(/[~@&?]exp(?:%3D|=)(\d+)/i);
     if (match) {
         const ts = parseInt(match[1]) * 1000; const now = Date.now();
         if (now > ts) return "Scaduto";
         return new Date(ts).toLocaleString('it-IT', { timeZone: 'Europe/Rome' });
     }
-    // Formato 3: JWT con claim exp
     match = url.match(/(eyJ[A-Za-z0-9\-_]+?\.[A-Za-z0-9\-_]+?\.[A-Za-z0-9\-_]+)/);
     if (match) {
         try {
@@ -1713,6 +1797,7 @@ async function init(m3uContent) {
         container.innerHTML = `<div class="category-title">Preferiti</div><div class="grid" id="favorites-grid"></div>`;
         mainList.prepend(container); const grid = container.querySelector('#favorites-grid');
         favChannels.forEach(ch => grid.appendChild(createCardElement(ch)));
+        addHideButtonToCategory(container);
     }
 
     mainList.innerHTML = ''; allChannels = [];
@@ -1754,8 +1839,10 @@ async function init(m3uContent) {
             let grid = document.getElementById(gridId);
             if (!grid) {
                 const container = document.createElement('div'); container.className = 'category-container';
+                container.dataset.catName = catName;
                 container.innerHTML = `<div class="category-title">${catName}</div><div class="grid" id="${gridId}"></div>`;
                 mainList.appendChild(container); grid = document.getElementById(gridId);
+                addHideButtonToCategory(container);
             }
             grid.appendChild(createCardElement(currentChannel));
             loadedCount++;
@@ -1775,16 +1862,35 @@ async function init(m3uContent) {
         const query = newSearchInput.value.toLowerCase().trim();
         const categories = document.querySelectorAll('.category-container');
         categories.forEach(cat => {
-            const title = cat.querySelector('.category-title').textContent.toLowerCase();
+            const catName = cat.dataset.catName || '';
+            const isHidden = hiddenCats.has(catName);
+            const title = (catName || cat.querySelector('.category-title').textContent).toLowerCase();
             const cards = cat.querySelectorAll('.channel-card');
-            let catMatch = title.includes(query);
-            if (query === '') { cat.style.display = ''; cards.forEach(c => c.style.display = ''); return; }
-            if (catMatch) { cat.style.display = ''; cards.forEach(c => c.style.display = ''); }
-            else {
-                let any = false;
-                cards.forEach(card => { const name = card.querySelector('.name').textContent.toLowerCase(); if (name.includes(query)) { card.style.display = ''; any = true; } else card.style.display = 'none'; });
-                cat.style.display = any ? '' : 'none';
+            const grid = cat.querySelector('.grid');
+
+            if (query === '') {
+                cat.style.display = '';
+                cards.forEach(c => c.style.display = '');
+                if (grid) grid.style.display = isHidden ? 'none' : '';
+                return;
             }
+
+            const catMatch = title.includes(query);
+            if (catMatch) {
+                cat.style.display = '';
+                cards.forEach(c => c.style.display = '');
+                if (grid) grid.style.display = '';
+                return;
+            }
+
+            let any = false;
+            cards.forEach(card => {
+                const name = card.querySelector('.name').textContent.toLowerCase();
+                if (name.includes(query)) { card.style.display = ''; any = true; }
+                else card.style.display = 'none';
+            });
+            cat.style.display = any ? '' : 'none';
+            if (grid) grid.style.display = any ? '' : 'none';
         });
     });
 }
