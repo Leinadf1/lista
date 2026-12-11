@@ -63,6 +63,15 @@ function findBackupChannel(name, backupList) {
     const searchName = name.trim().toUpperCase(); const normSearchName = normalizeChannelName(name);
     return backupList.find(ch => ch.name.trim().toUpperCase() === searchName) || backupList.find(ch => normalizeChannelName(ch.name) === normSearchName);
 }
+function pickFreshChannel(name, candidates) {
+    for (const list of candidates) {
+        const match = findBackupChannel(name, list);
+        if (match && !isChannelExpired(match)) {
+            return match;
+        }
+    }
+    return null;
+}
 function removeChannelsByName(m3uContent, namesSet) {
     const lines = m3uContent.split('\n'); const result = []; let skip = false;
     for (let line of lines) {
@@ -453,53 +462,28 @@ export default async function handler(req, res) {
         };
 
         // ============================================================
-        // CASCATA SCADENZA: SKY -> SKY2 -> SKY3 -> BASE
+        // CASCATA SCADENZA: SKY3 -> SKY -> SKY2 -> BASE
         // ============================================================
-        let finalSkyChannels = skyChannels.map(ch => {
-            if (isChannelExpired(ch)) {
-                const b1 = findBackupChannel(ch.name, backupChannels); // sky2
-                if (b1 && !isChannelExpired(b1)) return { ...ch, url: b1.url, drm: b1.drm };
+        const sky3NamesNorm = new Set(sky3Channels.map(ch => normalizeChannelName(ch.name)));
+        const extraFromSky1 = skyChannels.filter(ch => !sky3NamesNorm.has(normalizeChannelName(ch.name)));
+        const allSky3Norm = new Set([
+            ...sky3NamesNorm,
+            ...extraFromSky1.map(ch => normalizeChannelName(ch.name))
+        ]);
+        const extraFromSky2 = backupChannels.filter(ch => !allSky3Norm.has(normalizeChannelName(ch.name)));
 
-                const b3 = findBackupChannel(ch.name, sky3Channels); // sky3
-                if (b3 && !isChannelExpired(b3)) return { ...ch, url: b3.url, drm: b3.drm };
+        const primarySkyList = [...sky3Channels, ...extraFromSky1, ...extraFromSky2];
 
-                const b2 = findBackupChannel(ch.name, baseChannels); // base
-                if (b2 && !isChannelExpired(b2)) return { ...ch, url: b2.url, drm: b2.drm };
-            }
-            return ch;
-        });
+        let finalSkyChannels = primarySkyList.map(ch => {
+            if (!isChannelExpired(ch)) return ch;
 
-        backupChannels.forEach(ch => {
-            const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
-            if (!exists) {
-                if (isChannelExpired(ch)) {
-                    const b3 = findBackupChannel(ch.name, sky3Channels);
-                    if (b3 && !isChannelExpired(b3)) {
-                        finalSkyChannels.push({ ...ch, url: b3.url, drm: b3.drm });
-                        return;
-                    }
-                    const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) {
-                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
-                        return;
-                    }
-                }
-                finalSkyChannels.push(ch);
-            }
-        });
+            const fresh = pickFreshChannel(ch.name, [
+                skyChannels,
+                backupChannels,
+                baseChannels
+            ]);
 
-        sky3Channels.forEach(ch => {
-            const exists = finalSkyChannels.find(c => normalizeChannelName(c.name) === normalizeChannelName(ch.name));
-            if (!exists) {
-                if (isChannelExpired(ch)) {
-                    const b2 = findBackupChannel(ch.name, baseChannels);
-                    if (b2 && !isChannelExpired(b2)) {
-                        finalSkyChannels.push({ ...ch, url: b2.url, drm: b2.drm });
-                        return;
-                    }
-                }
-                finalSkyChannels.push(ch);
-            }
+            return fresh ? { ...ch, url: fresh.url, drm: fresh.drm } : ch;
         });
 
         const skyNamesSet = new Set(finalSkyChannels.map(ch => ch.name.toUpperCase()));
@@ -525,4 +509,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-}
+    }
