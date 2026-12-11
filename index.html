@@ -1631,7 +1631,7 @@ function autoSelectItalianAudio() {
 function loadChannelInTv(index) {
     const ch = tvChannelListAll[index]; if (!ch) return;
     currentChannelIndex = index; const token = ++channelLoadToken;
-    debugLog('INFO', `TV ▶ channel`, { idx: index, name: ch.name, group: ch.group, url: (ch.url || '').slice(0, 160), hasDrm: ch.drm && Object.keys(ch.drm).length > 0 });
+    debugLog('INFO', `TV ▶ channel`, { idx: index, name: ch.name, group: ch.group, url: (ch.url || '').slice(0, 160), drm: ch.drm, drmKeys: ch.drm ? Object.keys(ch.drm).length : 0 });
 
     if (activeIframe) { activeIframe.remove(); activeIframe = null; tvIframeExitBtn.style.display = 'none'; tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none'; }
     tvVideo.style.display = 'block'; tvExitBtn.style.display = 'none';
@@ -1661,7 +1661,10 @@ function loadChannelInTv(index) {
     }
     tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none';
     tvPlayer.configure({ drm: {} });
-    if (ch.drm && Object.keys(ch.drm).length > 0) tvPlayer.configure({ drm: { clearKeys: ch.drm } });
+    if (ch.drm && Object.keys(ch.drm).length > 0) {
+        debugLog('DRM', `TV clearKeys applied`, ch.drm);
+        tvPlayer.configure({ drm: { clearKeys: ch.drm } });
+    }
     if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) tvPlayer.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
     else tvPlayer.configure({ streaming: { customHttpHeaders: {} } });
     tvPlayer.load(ch.url).then(() => {
@@ -1875,6 +1878,52 @@ function getKidKey(drm) {
     return { kid, key };
 }
 
+// ============================================================
+// PARSER DRM MULTI-KEY (ClearKey con N coppie kid:key)
+// - JSON già pronto: {"kid":"key", ...}
+// - CSV: kid1:key1,kid2:key2,...
+// - Singola: kid:key
+// Ignora URL (contengono "://") e valori che non sono hex.
+// ============================================================
+function parseDrmLicenseValue(rawVal) {
+    if (!rawVal) return null;
+    const val = rawVal.trim();
+    if (!val) return null;
+
+    // 1) JSON object
+    if (val.startsWith('{')) {
+        try {
+            const j = JSON.parse(val);
+            if (j && typeof j === 'object' && !Array.isArray(j)) {
+                const cleaned = {};
+                for (const [k, v] of Object.entries(j)) {
+                    if (typeof k === 'string' && typeof v === 'string') {
+                        cleaned[k.trim().toLowerCase()] = v.trim().toLowerCase();
+                    }
+                }
+                if (Object.keys(cleaned).length > 0) return cleaned;
+            }
+        } catch (e) {}
+    }
+
+    // 2) URL (license server) → non è una ClearKey mappa
+    if (val.includes('://')) return null;
+
+    // 3) CSV / singola coppia kid:key
+    //    Shaka vuole { kid: key, ... } — la "forma con le graffe"
+    const pairs = val.split(',');
+    const result = {};
+    for (const pair of pairs) {
+        const parts = pair.split(':');
+        if (parts.length !== 2) return null;
+        const kid = parts[0].trim().toLowerCase();
+        const key = parts[1].trim().toLowerCase();
+        if (!/^[0-9a-f]+$/.test(kid) || !/^[0-9a-f]+$/.test(key)) return null;
+        result[kid] = key;
+    }
+    return Object.keys(result).length > 0 ? result : null;
+}
+
 function decodeBase64UTF8(base64) {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
@@ -1976,7 +2025,7 @@ async function attemptLogin(psw, isAuto = false) {
         if (isAuto) throw error;
         errorDiv.textContent = error.message;
         errorDiv.style.display = 'block';
-        btn.disabled = true; btn.textContent = "Accedi";
+        btn.disabled = false; btn.textContent = "Accedi";
         return false;
     }
 }
@@ -2060,7 +2109,7 @@ async function init(m3uContent) {
         card.addEventListener('click', async () => {
             document.querySelectorAll('.channel-card').forEach(c => c.classList.remove('active'));
             card.classList.add('active');
-            debugLog('INFO', `MAIN ▶ channel`, { name: ch.name, group: ch.group, url: (ch.url || '').slice(0, 160), drm: ch.drm, hasHeaders: !!(ch.streamHeaders && Object.keys(ch.streamHeaders).length) });
+            debugLog('INFO', `MAIN ▶ channel`, { name: ch.name, group: ch.group, url: (ch.url || '').slice(0, 160), drm: ch.drm, drmKeys: ch.drm ? Object.keys(ch.drm).length : 0, hasHeaders: !!(ch.streamHeaders && Object.keys(ch.streamHeaders).length) });
             if (expiryDiv) {
                 const expiry = ch.expiry;
                 expiryDiv.textContent = expiry ? `⏳ ${expiry === "Scaduto" ? "Scaduto" : `Scade il: ${expiry}`}` : '';
@@ -2083,7 +2132,12 @@ async function init(m3uContent) {
                 window.scrollTo({ top: 0, behavior: 'smooth' }); return;
             }
             try {
-                player.configure({ drm: { clearKeys: ch.drm || {} } });
+                if (ch.drm && Object.keys(ch.drm).length > 0) {
+                    debugLog('DRM', `MAIN clearKeys applied`, ch.drm);
+                    player.configure({ drm: { clearKeys: ch.drm } });
+                } else {
+                    player.configure({ drm: { clearKeys: {} } });
+                }
                 if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) player.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
                 else player.configure({ streaming: { customHttpHeaders: {} } });
             } catch (cfgErr) {
@@ -2140,9 +2194,18 @@ async function init(m3uContent) {
     for (let line of lines) {
         line = line.trim();
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
-            const val = line.split('=')[1];
-            try { currentChannel.drm = JSON.parse(val); } 
-            catch (e) { const parts = val.split(':'); if (parts.length === 2) currentChannel.drm[parts[0].toLowerCase()] = parts[1].toLowerCase(); }
+            // Parser multi-key: gestisce JSON, singola coppia, CSV (kid1:key1,kid2:key2,...)
+            const eqIdx = line.indexOf('=');
+            const rawVal = eqIdx >= 0 ? line.slice(eqIdx + 1).trim() : '';
+            const parsed = parseDrmLicenseValue(rawVal);
+            if (parsed) {
+                currentChannel.drm = parsed;
+                const nKeys = Object.keys(parsed).length;
+                if (nKeys > 1) debugLog('DRM', `multi-key parsed (${nKeys} keys)`, Object.keys(parsed));
+            } else if (rawVal && rawVal.includes('://')) {
+                // URL license server: non è ClearKey, lo ignoriamo (Shaka lo gestisce altrove se serve)
+                debugLog('DRM', `license_key is a URL, skipped for clearKeys`, rawVal.slice(0, 80));
+            }
         } 
         else if (line.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) {
             const val = line.split('=')[1];
