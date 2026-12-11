@@ -116,38 +116,54 @@ const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.svg";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
 
 // ============================================================
-// RIORDINO GRUPPI PRIME VIDEO: UCL -> Paramount + -> Prime Video -> altri
+// RIORDINO IN-PLACE GRUPPI PRIME VIDEO
 // ============================================================
-function reorderPrimeVideoGroups(content) {
+function classifyPrimeVideoBlock(block) {
+    const g = getBlockGroup(block).trim().toLowerCase().replace(/\s+/g, ' ');
+    if (g.includes('prime') && g.includes('ucl')) return 'ucl';
+    if (g.includes('paramount')) return 'paramount';
+    if (g === 'prime video' || g === 'primevideo') return 'primevideo';
+    return null;
+}
+
+function reorderPrimeVideoInPlace(content) {
     if (!content) return content;
     const blocks = splitM3UBlocks(content);
     if (blocks.length === 0) return content;
 
-    const uclBlocks = [];
-    const paramountBlocks = [];
-    const primeVideoBlocks = [];
-    const others = [];
-
-    for (const block of blocks) {
-        const g = getBlockGroup(block).trim().toLowerCase();
-
-        if (g === 'prime video ucl' || g === 'primevideoucl') {
-            uclBlocks.push(block);
-        } else if (g === 'paramount+' || g === 'paramount plus' || g === 'paramount') {
-            paramountBlocks.push(block);
-        } else if (g === 'prime video' || g === 'primevideo') {
-            primeVideoBlocks.push(block);
-        } else {
-            others.push(block);
+    let start = -1, end = -1;
+    for (let i = 0; i < blocks.length; i++) {
+        const kind = classifyPrimeVideoBlock(blocks[i]);
+        if (kind !== null) {
+            if (start === -1) start = i;
+            end = i;
+        } else if (start !== -1) {
+            break;
         }
     }
+    if (start === -1) return content;
 
-    return blocksToContent([
-        ...uclBlocks,
-        ...paramountBlocks,
-        ...primeVideoBlocks,
-        ...others
-    ]);
+    const run = blocks.slice(start, end + 1);
+    const withMeta = run.map((block, idx) => ({
+        block,
+        kind: classifyPrimeVideoBlock(block),
+        idx
+    }));
+
+    const order = { ucl: 0, paramount: 1, primevideo: 2 };
+    const sorted = withMeta.slice().sort((a, b) => {
+        const ka = a.kind !== null ? order[a.kind] : 99;
+        const kb = b.kind !== null ? order[b.kind] : 99;
+        if (ka !== kb) return ka - kb;
+        return a.idx - b.idx;
+    });
+
+    const result = [
+        ...blocks.slice(0, start),
+        ...sorted.map(x => x.block),
+        ...blocks.slice(end + 1)
+    ];
+    return blocksToContent(result);
 }
 
 // ============================================================
@@ -216,7 +232,7 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 }
 
 // ============================================================
-// PROXY LOGIC (originale, senza eccezioni PRIME VIDEO UCL)
+// PROXY LOGIC
 // ============================================================
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
 
@@ -239,7 +255,6 @@ function shouldUseMainProxy(extinf, url) {
 
     const { nN, isDaznSTCategory, isDaznLineariCategory } = getChannelMeta(extinf);
 
-    // DAZN ST: nessun proxy, stream diretta
     if (isDaznSTCategory) return false;
 
     if (isDaznLineariCategory) {
@@ -303,7 +318,7 @@ function applyProxy(content, proxyUrl) {
 async function keepExactGroupSnapshot(content, kv) {
     if (!content || !kv) return content;
 
-    const exactTargetGroup = Buffer.from('c3BvcnQ=', 'base64').toString('utf8').toLowerCase(); // "sport"
+    const exactTargetGroup = Buffer.from('c3BvcnQ=', 'base64').toString('utf8').toLowerCase();
     const storeKey = `cfg_grp_exact_${Buffer.from(exactTargetGroup).toString('hex')}`;
 
     const blocks = splitM3UBlocks(content);
@@ -405,9 +420,6 @@ export default async function handler(req, res) {
     const phash = sha256hex(psw);
     const sessionKey = `sess:${phash}`;
 
-    // ============================================================
-    // GESTIONE HEARTBEAT E SESSIONE UNIVOCA (PRIMA SESSIONE VINCE)
-    // ============================================================
     if (req.headers['x-heartbeat'] === 'true') {
         const activeSessionId = await kv.get(sessionKey);
 
@@ -424,8 +436,6 @@ export default async function handler(req, res) {
         return res.status(200).json({ status: 'ok' });
     }
 
-    // Login iniziale o aggiornamento playlist:
-    // Se c'è già una sessione attiva con un ID diverso, blocca il nuovo accesso
     const existingSessionId = await kv.get(sessionKey);
     if (existingSessionId && existingSessionId !== sessionId) {
         return res.status(403).json({ error: 'Sessione già attiva' });
@@ -464,7 +474,6 @@ export default async function handler(req, res) {
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         
-        // FETCH STEFA-MENNE (solo tramite variabile d'ambiente)
         let dazn1Content = "";
         try { 
             let stefId = process.env.GISTSTEF_ID;
@@ -491,14 +500,11 @@ export default async function handler(req, res) {
             d1Ev: "", 
             d1Rest: applyDazn1LogoOverride(dazn1Content),
             pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(reorderPrimeVideoGroups(primevideoSplit.others)),
+            pvOther: applyDazn1LogoOverride(primevideoSplit.others),
             swiss: applyDazn1LogoOverride(daznSwissContent), 
             como: applyDazn1LogoOverride(comotvContent)
         };
 
-        // ============================================================
-        // CASCATA SCADENZA: SKY3 -> SKY -> SKY2 -> BASE
-        // ============================================================
         const sky3NamesNorm = new Set(sky3Channels.map(ch => normalizeChannelName(ch.name)));
         const extraFromSky1 = skyChannels.filter(ch => !sky3NamesNorm.has(normalizeChannelName(ch.name)));
         const allSky3Norm = new Set([
@@ -536,6 +542,9 @@ export default async function handler(req, res) {
             finalContent = await keepExactGroupSnapshot(finalContent, kv);
         }
 
+        // Riordino IN-PLACE di Prime Video UCL / Paramount + / Prime Video
+        finalContent = reorderPrimeVideoInPlace(finalContent);
+
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
         return res.status(200).json({ m3u: encoded });
@@ -544,4 +553,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-                                         }
+                   }
