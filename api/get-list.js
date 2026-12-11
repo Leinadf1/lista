@@ -116,7 +116,7 @@ const DAZN1_LOGO_FIXED = "https://nowtv-live.pages.dev/logos/dazn1.svg";
 function applyDazn1LogoOverride(content) { return !content ? content : content.replace(/(#EXTINF:[^\n]*?tvg-name="DAZN\s+1(?:\s[^"]*)?"[^\n]*?)tvg-logo="[^"]*"/gim, `$1tvg-logo="${DAZN1_LOGO_FIXED}"`); }
 
 // ============================================================
-// RIORDINO IN-PLACE GRUPPI PRIME VIDEO
+// CLASSIFICAZIONE / SPLIT DEI GRUPPI PRIME VIDEO
 // ============================================================
 function classifyPrimeVideoBlock(block) {
     const g = getBlockGroup(block).trim().toLowerCase().replace(/\s+/g, ' ');
@@ -126,44 +126,23 @@ function classifyPrimeVideoBlock(block) {
     return null;
 }
 
-function reorderPrimeVideoInPlace(content) {
-    if (!content) return content;
+function splitPrimeVideoGroups(content) {
+    if (!content) return { ucl: '', paramount: '', primevideo: '', others: '' };
     const blocks = splitM3UBlocks(content);
-    if (blocks.length === 0) return content;
-
-    let start = -1, end = -1;
-    for (let i = 0; i < blocks.length; i++) {
-        const kind = classifyPrimeVideoBlock(blocks[i]);
-        if (kind !== null) {
-            if (start === -1) start = i;
-            end = i;
-        } else if (start !== -1) {
-            break;
-        }
+    const buckets = { ucl: [], paramount: [], primevideo: [], others: [] };
+    for (const block of blocks) {
+        const kind = classifyPrimeVideoBlock(block);
+        if (kind === 'ucl') buckets.ucl.push(block);
+        else if (kind === 'paramount') buckets.paramount.push(block);
+        else if (kind === 'primevideo') buckets.primevideo.push(block);
+        else buckets.others.push(block);
     }
-    if (start === -1) return content;
-
-    const run = blocks.slice(start, end + 1);
-    const withMeta = run.map((block, idx) => ({
-        block,
-        kind: classifyPrimeVideoBlock(block),
-        idx
-    }));
-
-    const order = { ucl: 0, paramount: 1, primevideo: 2 };
-    const sorted = withMeta.slice().sort((a, b) => {
-        const ka = a.kind !== null ? order[a.kind] : 99;
-        const kb = b.kind !== null ? order[b.kind] : 99;
-        if (ka !== kb) return ka - kb;
-        return a.idx - b.idx;
-    });
-
-    const result = [
-        ...blocks.slice(0, start),
-        ...sorted.map(x => x.block),
-        ...blocks.slice(end + 1)
-    ];
-    return blocksToContent(result);
+    return {
+        ucl: blocksToContent(buckets.ucl),
+        paramount: blocksToContent(buckets.paramount),
+        primevideo: blocksToContent(buckets.primevideo),
+        others: blocksToContent(buckets.others)
+    };
 }
 
 // ============================================================
@@ -209,7 +188,7 @@ function injectTokenInDaznStMpd(content) {
 }
 
 // ============================================================
-// LEAK DETECTION: marca un canale con la password nell'URL (frammento)
+// LEAK DETECTION
 // ============================================================
 function tagChannelUrlWithPassword(content, targetName, password) {
     if (!content || !password || !targetName) return content;
@@ -492,16 +471,18 @@ export default async function handler(req, res) {
         } catch (e) {}
 
         const primevideoSplit = splitByGroup(primevideoContent, "DAZN PRIMEVIDEO DE");
+        const pvGroups = splitPrimeVideoGroups(primevideoSplit.others);
 
         const F = {
-            dazn: applyDazn1LogoOverride(daznContent), 
-            daznEvents: applyDazn1LogoOverride(daznEventsContent), 
-            d1ST: "", 
-            d1Ev: "", 
+            dazn: applyDazn1LogoOverride(daznContent),
+            daznEvents: applyDazn1LogoOverride(daznEventsContent),
             d1Rest: applyDazn1LogoOverride(dazn1Content),
             pvDE: applyDazn1LogoOverride(primevideoSplit.matching),
-            pvOther: applyDazn1LogoOverride(primevideoSplit.others),
-            swiss: applyDazn1LogoOverride(daznSwissContent), 
+            pvParamount: applyDazn1LogoOverride(pvGroups.paramount),
+            pvUcl: applyDazn1LogoOverride(pvGroups.ucl),
+            pvPrimeVideo: applyDazn1LogoOverride(pvGroups.primevideo),
+            pvOther: applyDazn1LogoOverride(pvGroups.others),
+            swiss: applyDazn1LogoOverride(daznSwissContent),
             como: applyDazn1LogoOverride(comotvContent)
         };
 
@@ -533,17 +514,36 @@ export default async function handler(req, res) {
         let finalContent = "#EXTM3U\n";
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
-        
-        for (const blocco of [F.dazn, F.daznEvents, F.d1Ev, F.pvDE, F.d1Rest, nerozoneContent, F.swiss, F.pvOther, bluesportContent, eurosportRsiContent, F.como]) {
+
+        // ============================================================
+        // ORDINE RICHIESTO (dopo Sky+base):
+        // DAZN ST -> DAZN NEROZONE -> DAZN PRIMEVIDEO DE -> DAZN SVIZZERI
+        // -> PARAMOUNT + -> PRIME VIDEO UCL -> BLUE SPORT -> PRIME VIDEO
+        // -> COMO TV -> (EUROSPORT RSI / eventuali residui in coda)
+        // ============================================================
+        const appendedBlocks = [
+            F.dazn,             // DAZN (principale, resta in testa come prima)
+            F.daznEvents,       // DAZN EVENTS
+            F.d1Rest,           // DAZN ST
+            nerozoneContent,    // DAZN NEROZONE
+            F.pvDE,             // DAZN PRIMEVIDEO DE
+            F.swiss,            // DAZN SVIZZERI
+            F.pvParamount,      // PARAMOUNT +
+            F.pvUcl,            // PRIME VIDEO UCL
+            bluesportContent,   // BLUE SPORT
+            F.pvPrimeVideo,     // PRIME VIDEO
+            F.como,             // COMO TV
+            F.pvOther,          // residui Prime Video (se presenti)
+            eurosportRsiContent // EUROSPORT RSI
+        ];
+
+        for (const blocco of appendedBlocks) {
             if (blocco) finalContent = finalContent.trimEnd() + "\n" + blocco;
         }
 
         if (safePasswordCheck(psw, blkSpPasswords)) {
             finalContent = await keepExactGroupSnapshot(finalContent, kv);
         }
-
-        // Riordino IN-PLACE di Prime Video UCL / Paramount + / Prime Video
-        finalContent = reorderPrimeVideoInPlace(finalContent);
 
         const proxied = applyProxy(finalContent, proxyDaUsare);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
@@ -553,4 +553,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-                   }
+            }
