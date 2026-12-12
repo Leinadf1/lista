@@ -256,8 +256,8 @@ function buildProxiedUrl(extinf, url, proxyUrl) {
     const { isDaznNeroZoneCategory } = getChannelMeta(extinf);
 
     if (isDaznNeroZoneCategory) {
-        const hasRelay = url.includes('mandra-ua-relay.nowtvpages.workers.dev/');
-        return hasRelay ? url : `${NEROZONE_RELAY_URL}${url}`;
+        // TEMP: relay NeroZone disattivato per test
+        return url;
     }
 
     if (shouldUseMainProxy(extinf, url)) {
@@ -553,4 +553,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-            }
+}
