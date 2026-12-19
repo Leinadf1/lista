@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NOWITA Player</title>
+<style>
+  * { box-sizing: border-box; }
+  body { background:#0d1117; color:#c9d1d9; font-family:-apple-system,system-ui,sans-serif; margin:0; padding:20px; }
+  h1 { color:#f1e05a; margin:0 0 12px; }
+  .note { background:#1f2937; border-left:4px solid #f1e05a; padding:12px 16px; border-radius:6px; margin-bottom:16px; font-size:14px; line-height:1.5; }
+  .note code { background:#0d1117; padding:2px 6px; border-radius:4px; color:#f1e05a; }
+  .toolbar { margin-bottom:16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .toolbar button { background:#238636; color:#fff; border:none; padding:8px 16px; border-radius:6px; cursor:pointer; font-weight:600; font-size:13px; }
+  .toolbar button:hover { background:#2ea043; }
+  .toolbar button.test { background:#1f6feb; }
+  .toolbar button.test:hover { background:#388bfd; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:10px; margin-bottom:20px; }
+  .ch { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; cursor:pointer; text-align:center; font-size:13px; font-weight:600; transition:all .15s; }
+  .ch:hover { border-color:#58a6ff; background:#1c2128; }
+  .ch.active { border-color:#58a6ff; background:#1c2128; }
+  .player-wrap { width:100%; max-width:900px; aspect-ratio:16/9; background:#000; position:relative; margin:0 auto; }
+  .player-wrap video, .player-wrap iframe { width:100%; height:100%; border:0; display:block; }
+  #msg { margin-top:12px; padding:12px; border-radius:6px; display:none; max-width:900px; margin-left:auto; margin-right:auto; }
+  #msg.error { background:#4a1c1c; border-left:4px solid #da3633; }
+  #msg.info { background:#1a2d4a; border-left:4px solid #58a6ff; }
+  #msg button { background:#238636; color:#fff; border:none; padding:8px 16px; border-radius:6px; cursor:pointer; font-weight:600; margin-right:8px; margin-top:8px; }
+  #msg button:hover { background:#2ea043; }
+  #status { font-size:12px; color:#8b949e; }
+</style>
+</head>
+<body>
+<h1>NOWITA Player</h1>
+<div class="note">
+  <b>⚠️ Richiede l'estensione Chrome</b> <code>VideoPlayer MPD/M3U8/IPTV/EPG</code> installata.<br>
+  Senza estensione, i canali restituiscono <b>403</b> perché il browser non può inviare <code>Origin</code> e <code>Referer</code> a <code>nowtv.it</code>.<br>
+  Clicca <b>Test Headers</b> per verificare se l'estensione inietta correttamente gli header.
+</div>
+
+<div class="toolbar">
+  <button id="btn-test" class="test">🔍 Test Headers</button>
+  <span id="status"></span>
+</div>
+
+<div class="grid" id="channels"></div>
+
+<div class="player-wrap">
+  <video id="video" autoplay muted playsinline></video>
+  <iframe id="iframe" style="display:none;" allowfullscreen></iframe>
+</div>
+
+<div id="msg"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.11.11/shaka-player.ui.min.js"></script>
+<script>
+const EXT_ID     = 'opmeopcambhfimffbomjgemehjkbbmji'; // <-- dalla tua barra indirizzi
+const EXT_PLAYER = `chrome-extension://${EXT_ID}/iptv/player.html`;
+const HOST       = 'http://89.45.12.251:8721/stream/skyita2/';
+const QUERY      = '?quality=1280x720_p25_4716kb&u=nowtvita&p=b488b3c799fbf304d99987b646ef95aabd13056b04aad9e7842ca3e0511f68c7';
+
+const channels = [
+  ['Sky Sport F1','skysportf1'], ['Sky Sport MotoGP','skysportmotogp'],
+  ['Sky Sport Calcio','skysportcalcio'], ['Sky Sport Tennis','skysporttennis'],
+  ['Sky Sport Arena','skysportarena'], ['Sky Sport Max','skysportmax'],
+  ['Sky Sport Basket','skysportnba'], ['Sky Sport Golf','skysportgolf'],
+  ['Sky Sport 251','skysport251'], ['Sky Sport 252','skysport252'],
+  ['Sky Sport 253','skysport253'], ['Sky Sport 254','skysport254'],
+  ['Sky Sport 255','skysport255'], ['Sky Sport 256','skysport256'],
+  ['Sky Sport 257','skysport257'], ['Sky Sport 258','skysport258'],
+  ['Sky Sport 259','skysport259'], ['Sky TG24','skytg24'],
+  ['Sky Uno','skyuno'], ['Sky Atlantic','skyatlantic'],
+  ['Sky Serie','skyserie'], ['Sky Investigation','skyinvestigation'],
+  ['Sky Crime','crimeinv'], ['History','history'],
+  ['Sky Documentaries','skydocumentaries'], ['Sky Nature','skynature'],
+  ['Sky Arte','skyarte'], ['Comedy Central','comedycentral'],
+  ['MTV','mtv'], ['Cartoon Network','cartoonnetwork'],
+  ['Nickelodeon','nickelodeon'], ['DeAKids','deakids'],
+  ['Nick Jr','nickjr'], ['Boomerang','boomerang'],
+  ['Sky Cinema Uno','skycinemauno'], ['Sky Cinema Comedy','skycinemacomedy'],
+  ['Sky Cinema Action','skycinemaaction'], ['Sky Cinema Stories','skycinemadue'],
+  ['Sky Cinema Collection','skycinemacollection'], ['Sky Cinema Illumination','skycinemafamily'],
+  ['Sky Cinema Suspense','skycinemasuspense'], ['Sky Cinema Romance','skycinemaromance'],
+  ['Sky Cinema Drama','skycinemadrama'], ['Sky Sport 24','skysport241'],
+  ['Sky Sport Basket 2','skysportbasket'], ['Sky Sport Legend','skysportlegend'],
+  ['Sky Sport Mix','skysportmix'], ['Sky Adventure','skyadventure1'],
+  ['Sky Collection','skycollection'], ['Sky Uno Plus','skyunoplus'],
+  ['Sky Sport Uno','skysportuno']
+];
+
+const video = document.getElementById('video');
+const iframe = document.getElementById('iframe');
+const msg = document.getElementById('msg');
+const channelsEl = document.getElementById('channels');
+const statusEl = document.getElementById('status');
+
+let player = null;
+
+function showMsg(html, type='error') { msg.innerHTML = html; msg.className = type; msg.style.display='block'; }
+function hideMsg(){ msg.style.display='none'; }
+function setStatus(t){ statusEl.textContent = t; }
+
+async function initShaka(){
+  if (player) return;
+  shaka.polyfill.installAll();
+  player = new shaka.Player(video);
+}
+
+async function testHeaders(){
+  setStatus('Testing...');
+  try {
+    const res = await fetch(`${HOST}skysportuno/master.m3u8${QUERY}`);
+    if (res.ok) {
+      setStatus('✅ 200 OK');
+      showMsg('<b>✅ Test OK</b> — l\'estensione inietta gli header. Shaka funzionerà.', 'info');
+    } else {
+      setStatus(`❌ HTTP ${res.status}`);
+      showMsg(`<b>❌ Test fallito: HTTP ${res.status}</b><br>L'estensione non inietta header per questa pagina (probabilmente solo per la propria UI). In questo caso usa il pulsante <b>Apri nell'estensione</b> dopo il click su un canale, oppure apri l'estensione dal toolbar di Chrome e incolla l'URL dello stream.`);
+    }
+  } catch(e){
+    setStatus('❌ Errore rete');
+    showMsg(`<b>❌ Errore:</b> ${e.message}`);
+  }
+}
+
+async function playChannel(name, slug){
+  hideMsg();
+  iframe.style.display='none'; iframe.src='';
+  video.style.display='block';
+  const url = `${HOST}${slug}/master.m3u8${QUERY}`;
+  setStatus(`Loading ${name}...`);
+  await initShaka();
+  try {
+    await player.load(url);
+    setStatus(`▶ ${name}`);
+  } catch(err){
+    const errMsg = err?.message || String(err);
+    const is403 = /403|401|forbidden|failed to fetch|HTTP error/i.test(errMsg);
+    if (is403){
+      setStatus(`❌ ${name}: 403`);
+      showError403(url);
+    } else {
+      setStatus(`❌ ${name}`);
+      showMsg(`<b>❌ Errore:</b> ${errMsg}`);
+    }
+  }
+}
+
+function showError403(url){
+  msg.innerHTML=''; msg.className='error';
+  const div = document.createElement('div');
+  div.innerHTML = `<b>❌ 403 — Accesso negato</b><br>
+    Il browser non può inviare <code>Origin: https://www.nowtv.it</code> (header protetto).<br>
+    Prova col player dell'estensione:`;
+  msg.appendChild(div);
+  const b1 = document.createElement('button');
+  b1.textContent = '▶ Apri nell\'estensione (iframe)';
+  b1.onclick = () => {
+    hideMsg();
+    video.style.display='none'; iframe.style.display='block';
+    iframe.src = `${EXT_PLAYER}#${url}`;
+    setStatus('Tentativo iframe…');
+  };
+  msg.appendChild(b1);
+  const b2 = document.createElement('button');
+  b2.textContent = '↗ Nuova scheda (estensione)';
+  b2.onclick = () => window.open(`${EXT_PLAYER}#${url}`, '_blank');
+  msg.appendChild(b2);
+  msg.style.display='block';
+}
+
+document.getElementById('btn-test').addEventListener('click', testHeaders);
+
+channels.forEach(([name, slug]) => {
+  const b = document.createElement('div');
+  b.className = 'ch';
+  b.textContent = name;
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.ch').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    playChannel(name, slug);
+  });
+  channelsEl.appendChild(b);
+});
+</script>
+</body>
+</html>
