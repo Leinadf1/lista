@@ -1861,8 +1861,20 @@ async function init(m3uContent) {
             }
         } 
         else if (line.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) {
-            const val = line.split('=')[1];
-            if (val) { const pairs = val.split('&'); pairs.forEach(pair => { const [hk, hv] = pair.split('='); if (hk && hv) currentChannel.streamHeaders[hk.trim()] = hv.trim(); }); }
+            // >>> MODIFICA: prima era line.split('=')[1] che restituiva solo "Referer"
+            // Ora prendiamo TUTTO il valore dopo il primo "=" e splittiamo per "&"
+            const val = line.substring(line.indexOf('=') + 1).trim();
+            if (val) {
+                const pairs = val.split('&');
+                pairs.forEach(pair => {
+                    const eqPos = pair.indexOf('=');
+                    if (eqPos > 0) {
+                        const hk = pair.substring(0, eqPos).trim();
+                        const hv = pair.substring(eqPos + 1).trim();
+                        if (hk && hv) currentChannel.streamHeaders[hk] = hv;
+                    }
+                });
+            }
         }
         else if (line.startsWith('#EXTVLCOPT:http-user-agent=')) {
             currentChannel.userAgent = line.substring(line.indexOf('=') + 1).trim();
