@@ -461,7 +461,7 @@ export default async function handler(req, res) {
                     const parts = stefId.split('/');
                     stefId = parts[parts.length - 1];
                 }
-                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/stefa-menne/${stefId}/raw/dazn.m3u`)); 
+                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/gistsecurity/${stefId}/raw/dazn.m3u`)); 
                 if (r.ok) {
                     dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
                     dazn1Content = forceGroupTitle(dazn1Content, "DAZN ST");
