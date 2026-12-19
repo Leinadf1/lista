@@ -28,6 +28,11 @@ function getClientIp(req) {
 function buildM3U(channel) {
     let out = '';
     out += `#EXTINF:-1 tvg-logo="${channel.logo}" group-title="${channel.group_title || 'EUROSPORT'}",${channel.name}\n`;
+    // >>> SKY PROXY: riemette stream_headers se presenti (prima venivano persi)
+    if (channel.stream_headers && Object.keys(channel.stream_headers).length > 0) {
+        const hs = Object.entries(channel.stream_headers).map(([k, v]) => `${k}=${v}`).join('&');
+        out += `#KODIPROP:inputstream.adaptive.stream_headers=${hs}\n`;
+    }
     out += `#KODIPROP:inputstream.adaptive.license_key=${channel.drm}\n`;
     out += channel.url + '\n';
     return out;
@@ -36,21 +41,38 @@ function buildM3U(channel) {
 function parseM3U(content) {
     const lines = content.split('\n').map(l => l.trim());
     const channels = [];
-    let current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "" };
+    // >>> SKY PROXY: aggiunto stream_headers al default
+    let current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "", stream_headers: {} };
     for (let line of lines) {
         if (line.startsWith('#KODIPROP:inputstream.adaptive.license_key=')) {
             const val = line.split('=')[1];
             if (val) {
-                try { current.drm = JSON.stringify(JSON.parse(val)); } 
+                try { current.drm = JSON.stringify(JSON.parse(val)); }
                 catch { const parts = val.split(':'); current.drm = parts.length === 2 ? JSON.stringify({ [parts[0].trim()]: parts[1].trim() }) : val; }
             }
-        } else if (line.startsWith('#EXTINF:')) {
+        }
+        // >>> SKY PROXY: nuovo branch per stream_headers
+        else if (line.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) {
+            const val = line.substring(line.indexOf('=') + 1).trim();
+            if (val) {
+                val.split('&').forEach(pair => {
+                    const eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        const k = pair.substring(0, eq).trim();
+                        const v = pair.substring(eq + 1).trim();
+                        if (k && v) current.stream_headers[k] = v;
+                    }
+                });
+            }
+        }
+        else if (line.startsWith('#EXTINF:')) {
             const logo = line.match(/tvg-logo="([^"]+)"/i); const group = line.match(/group-title="([^"]+)"/i); const name = line.match(/,(.*)/);
             if (logo) current.logo = logo[1]; if (group) current.group_title = group[1]; if (name) current.name = name[1].trim();
         } else if (line.startsWith('http')) {
             current.url = line;
             if (current.name && current.url) channels.push({ ...current });
-            current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "" };
+            // >>> SKY PROXY: reset stream_headers
+            current = { name: "", logo: "", group_title: "SKY", drm: "{}", url: "", stream_headers: {} };
         }
     }
     return channels;
@@ -86,7 +108,7 @@ function splitM3UBlocks(content) {
     if (!content) return []; const lines = content.split('\n'); const blocks = []; let current = null;
     for (const line of lines) {
         const trimmed = line.trim(); if (!trimmed || trimmed.startsWith('#EXTM3U')) continue;
-        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; } 
+        if (trimmed.startsWith('#EXTINF:')) { if (current) blocks.push(current); current = [trimmed]; }
         else if (current) { current.push(trimmed); if (trimmed.startsWith('http')) { blocks.push(current); current = null; } }
     }
     if (current) blocks.push(current); return blocks;
@@ -211,7 +233,7 @@ function tagChannelUrlWithPassword(content, targetName, password) {
 }
 
 // ============================================================
-// PROXY LOGIC
+// PROXY LOGIC (DAZN / NEROZONE) — invariato
 // ============================================================
 const NEROZONE_RELAY_URL = 'https://mandra-ua-relay.nowtvpages.workers.dev/';
 
@@ -290,6 +312,109 @@ function applyProxy(content, proxyUrl) {
 
     return out.join('\n');
 }
+
+// ============================================================
+// >>> SKY PROXY — SOLO canali Sky/nowita passano dal Worker
+// ============================================================
+const SKY_PROXY_BASE = process.env.SKY_PROXY_URL || 'https://skm3u8.miniclashroyale3636-cdc.workers.dev';
+const SKY_DEFAULT_HEADERS = {
+    'Referer': 'https://www.nowtv.it/',
+    'Origin': 'https://www.nowtv.it',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+};
+
+function isNowItaBlock(groupLower, blockHeaders) {
+    if (groupLower === 'nowita') return true;
+    for (const [k, v] of Object.entries(blockHeaders)) {
+        const kl = k.toLowerCase();
+        const vl = String(v).toLowerCase();
+        if ((kl === 'referer' || kl === 'origin') && vl.includes('nowtv.it')) return true;
+    }
+    return false;
+}
+
+function applySkyProxy(content) {
+    if (!content || !SKY_PROXY_BASE) return content;
+    const lines = content.split('\n');
+    const out = [];
+    let blockLines = [];
+    let blockGroup = '';
+    let blockHeaders = {};
+    let hasExtinf = false;
+
+    const flushBlock = () => {
+        if (blockLines.length === 0) return;
+        const groupLower = blockGroup.toLowerCase().trim();
+        const isDaznGroup = groupLower.includes('dazn');
+        const useProxy = !isDaznGroup && isNowItaBlock(groupLower, blockHeaders);
+
+        if (useProxy) {
+            const finalHeaders = Object.keys(blockHeaders).length > 0
+                ? blockHeaders
+                : { ...SKY_DEFAULT_HEADERS };
+            const hb64 = Buffer.from(JSON.stringify(finalHeaders), 'utf-8').toString('base64');
+
+            for (const l of blockLines) {
+                const t = l.trim();
+                // Rimuove la riga stream_headers: gli header sono passati via query param
+                if (t.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) continue;
+                if (/^https?:\/\//i.test(t) && !t.includes('.workers.dev/')) {
+                    out.push(`${SKY_PROXY_BASE}/?url=${encodeURIComponent(t)}&h=${encodeURIComponent(hb64)}`);
+                } else {
+                    out.push(l);
+                }
+            }
+        } else {
+            out.push(...blockLines);
+        }
+
+        blockLines = [];
+        blockGroup = '';
+        blockHeaders = {};
+        hasExtinf = false;
+    };
+
+    for (const raw of lines) {
+        const line = raw.trim();
+
+        if (line.startsWith('#EXTINF:')) {
+            flushBlock();
+            const gm = line.match(/group-title="([^"]+)"/i);
+            blockGroup = gm ? gm[1] : '';
+            blockHeaders = {};
+            hasExtinf = true;
+            blockLines.push(raw);
+            continue;
+        }
+
+        if (hasExtinf) {
+            if (line.startsWith('#KODIPROP:inputstream.adaptive.stream_headers=')) {
+                const val = line.substring(line.indexOf('=') + 1).trim();
+                if (val) {
+                    val.split('&').forEach(pair => {
+                        const eq = pair.indexOf('=');
+                        if (eq > 0) {
+                            const k = pair.substring(0, eq).trim();
+                            const v = pair.substring(eq + 1).trim();
+                            if (k && v) blockHeaders[k] = v;
+                        }
+                    });
+                }
+            }
+            blockLines.push(raw);
+            if (/^https?:\/\//i.test(line)) flushBlock();
+            continue;
+        }
+
+        out.push(raw);
+    }
+
+    flushBlock();
+    return out.join('\n');
+}
+// ============================================================
+// FINE SKY PROXY
+// ============================================================
 
 // ============================================================
 // BLOCCO DISCRETO SOLO GROUP-TITLE ESATTO (BLKSP_PSW)
@@ -384,10 +509,10 @@ export default async function handler(req, res) {
         await kv.set(rlKey, String(attempts + 1), { ex: RATE_WINDOW });
         return res.status(401).json({ error: 'Password errata o non autorizzata' });
     }
-    
+
     if (attempts > 0) await kv.del(rlKey);
 
-    let proxyDaUsare = proxyMioUrl; 
+    let proxyDaUsare = proxyMioUrl;
     if (safePasswordCheck(psw, listaPassSte)) {
         proxyDaUsare = proxySteUrl;
     } else if (safePasswordCheck(psw, listaPassTerzo)) {
@@ -439,10 +564,10 @@ export default async function handler(req, res) {
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn.m3u`)); if (r.ok) daznContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
         let daznEventsContent = "";
         try { const id = process.env.DAZN_GIST_ID; if (id) { const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/Leinadf1/${id}/raw/dazn_events.m3u`)); if (r.ok) daznEventsContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } } catch (e) {}
-        
+
         let daznSwissContent = "", comotvContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_swiss.m3u`)); if (r.ok) { const raw = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); const s = splitByGroup(raw, "Como TV"); comotvContent = s.matching; daznSwissContent = s.others; } } catch (e) {}
-        
+
         let bluesportContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_bluesport.m3u`)); if (r.ok) bluesportContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         bluesportContent = tagChannelUrlWithPassword(bluesportContent, 'Blue Sport 1 Live', psw);
@@ -452,18 +577,18 @@ export default async function handler(req, res) {
         try { const r = await fetch(withCacheBust(`${gistBase}/z_dazn_nerozone.m3u`)); if (r.ok) nerozoneContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
         let eurosportRsiContent = "";
         try { const r = await fetch(withCacheBust(`${gistBase}/z_eurosport-rsi.m3u`)); if (r.ok) eurosportRsiContent = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); } catch (e) {}
-        
+
         let dazn1Content = "";
-        try { 
+        try {
             let stefId = process.env.GISTSTEF_ID;
             if (stefId) {
                 if (stefId.includes('gist.github.com')) {
                     const parts = stefId.split('/');
                     stefId = parts[parts.length - 1];
                 }
-                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/gistsecurity/${stefId}/raw/dazn.m3u`)); 
+                const r = await fetch(withCacheBust(`https://gist.githubusercontent.com/gistsecurity/${stefId}/raw/dazn.m3u`));
                 if (r.ok) {
-                    dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim(); 
+                    dazn1Content = (await r.text()).replace(/^#EXTM3U\s*\n?/i, '').trim();
                     dazn1Content = forceGroupTitle(dazn1Content, "DAZN ST");
                     dazn1Content = injectTokenInDaznStMpd(dazn1Content);
                 }
@@ -505,7 +630,16 @@ export default async function handler(req, res) {
                 baseChannels
             ]);
 
-            return fresh ? { ...ch, url: fresh.url, drm: fresh.drm } : ch;
+            if (!fresh) return ch;
+
+            // >>> SKY PROXY: preserva stream_headers anche quando si fa il refresh
+            const hasFreshHeaders = fresh.stream_headers && Object.keys(fresh.stream_headers).length > 0;
+            return {
+                ...ch,
+                url: fresh.url,
+                drm: fresh.drm,
+                stream_headers: hasFreshHeaders ? fresh.stream_headers : (ch.stream_headers || {})
+            };
         });
 
         const skyNamesSet = new Set(finalSkyChannels.map(ch => ch.name.toUpperCase()));
@@ -515,26 +649,20 @@ export default async function handler(req, res) {
         if (finalSkyChannels.length > 0) finalContent += finalSkyChannels.map(buildM3U).join('\n') + "\n";
         if (baseContentFiltered.trim().length > 0) finalContent += baseContentFiltered + "\n";
 
-        // ============================================================
-        // ORDINE RICHIESTO (dopo Sky+base):
-        // DAZN ST -> DAZN NEROZONE -> DAZN PRIMEVIDEO DE -> DAZN SVIZZERI
-        // -> PARAMOUNT + -> PRIME VIDEO UCL -> BLUE SPORT -> PRIME VIDEO
-        // -> COMO TV -> (EUROSPORT RSI / eventuali residui in coda)
-        // ============================================================
         const appendedBlocks = [
-            F.dazn,             // DAZN (principale, resta in testa come prima)
-            F.daznEvents,       // DAZN EVENTS
-            F.d1Rest,           // DAZN ST
-            nerozoneContent,    // DAZN NEROZONE
-            F.pvDE,             // DAZN PRIMEVIDEO DE
-            F.swiss,            // DAZN SVIZZERI
-            F.pvParamount,      // PARAMOUNT +
-            F.pvUcl,            // PRIME VIDEO UCL
-            bluesportContent,   // BLUE SPORT
-            F.pvPrimeVideo,     // PRIME VIDEO
-            F.como,             // COMO TV
-            F.pvOther,          // residui Prime Video (se presenti)
-            eurosportRsiContent // EUROSPORT RSI
+            F.dazn,
+            F.daznEvents,
+            F.d1Rest,
+            nerozoneContent,
+            F.pvDE,
+            F.swiss,
+            F.pvParamount,
+            F.pvUcl,
+            bluesportContent,
+            F.pvPrimeVideo,
+            F.como,
+            F.pvOther,
+            eurosportRsiContent
         ];
 
         for (const blocco of appendedBlocks) {
@@ -545,7 +673,9 @@ export default async function handler(req, res) {
             finalContent = await keepExactGroupSnapshot(finalContent, kv);
         }
 
-        const proxied = applyProxy(finalContent, proxyDaUsare);
+        // >>> SKY PROXY: prima il proxy "generico" (DAZN/Nerozone), poi quello Sky/nowita
+        let proxied = applyProxy(finalContent, proxyDaUsare);
+        proxied = applySkyProxy(proxied);
         const encoded = Buffer.from(proxied, 'utf-8').toString('base64');
         return res.status(200).json({ m3u: encoded });
 
@@ -553,4 +683,4 @@ export default async function handler(req, res) {
         console.error(error);
         res.status(500).json({ error: "Errore caricamento liste" });
     }
-            }
+}
