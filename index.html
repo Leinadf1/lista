@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TV Dashboard PRO</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.11.11/shaka-player.ui.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.11.11/controls.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/5.3.9/shaka-player.ui.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/5.3.9/controls.min.css">
     
     <link rel="preload" href="https://raw.githubusercontent.com/Leinadf1/lista/main/Formula1-Bold_web_0.ttf" as="font" type="font/ttf" crossorigin>
     
@@ -1214,6 +1214,15 @@ function groupChannelsByCategory(channels) {
     order.forEach(g => result.push(...groups.get(g)));
     return result;
 }
+function getMainPlayer() {
+    // Shaka UI non espone la proprieta' video.player: il player si recupera
+    // dall'Overlay collegata al video tramite video['ui'].
+    try {
+        const v = document.getElementById('video');
+        if (v && v['ui'] && v['ui'].getControls) return v['ui'].getControls().getPlayer();
+    } catch (e) {}
+    return null;
+}
 function enterTvMode() {
     tvModeActive = true; exitingTv = false;
     const currentCh = (currentChannelIndex >= 0 && currentChannelIndex < allChannels.length) ? allChannels[currentChannelIndex] : null;
@@ -1225,11 +1234,13 @@ function enterTvMode() {
     document.getElementById('main-list').style.display = 'none'; document.getElementById('expiry-info').style.display = 'none';
     document.getElementById('epg-info').style.display = 'none'; document.querySelector('.player-container').style.display = 'none'; document.getElementById('header').style.display = 'none';
     tvModeOverlay.classList.add('active');
-    const mainVideo = document.getElementById('video'); const mainPlayer = mainVideo.player;
-    if (mainPlayer) { mainPlayer.unload(); mainVideo.pause(); }
+    const mainVideo = document.getElementById('video'); const mainPlayer = getMainPlayer();
+    if (mainPlayer) { try { mainPlayer.unload(); } catch (e) {} mainVideo.pause(); }
     tvModeVideoContainer.querySelector('iframe')?.remove(); activeIframe = null; tvIframeExitBtn.style.display = 'none'; tvExitBtn.style.display = 'none'; tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none';
     tvVideo.style.display = 'block'; tvVideo.src = ''; tvVideo.autoplay = true; tvPlayer = new shaka.Player(tvVideo);
-    tvPlayer.addEventListener('streaming', () => { if (tvPlayer.isLive()) { const seekRange = tvPlayer.seekRange(); if (seekRange && isFinite(seekRange.end)) tvPlayer.getMediaElement().currentTime = seekRange.end; } });
+    // Da Shaka v5 la posizione di partenza si imposta con updateStartTime() sull'evento
+    // 'canupdatestarttime' (impostare video.currentTime sull'evento 'streaming' non e' piu' supportato).
+    tvPlayer.addEventListener('canupdatestarttime', () => { if (tvPlayer.isLive()) { const seekRange = tvPlayer.seekRange(); if (seekRange && isFinite(seekRange.end)) tvPlayer.updateStartTime(seekRange.end); } });
     if (currentChannelIndex >= 0 && currentChannelIndex < tvChannelListAll.length) loadChannelInTv(currentChannelIndex);
     else if (tvChannelListAll.length > 0) { currentChannelIndex = 0; loadChannelInTv(0); }
     document.addEventListener('keydown', handleTvKeys, true); document.addEventListener('mousemove', handleMouseMove);
@@ -1249,7 +1260,7 @@ function exitTvMode() {
     tvChannelListOverlay.classList.remove('active'); tvAudioOverlay.classList.remove('active'); tvEpgPanel.classList.remove('active'); tvSeekBar.classList.remove('active'); tvOsd.classList.remove('active');
     tvChannelListBtn.style.display = 'none'; tvAudioBtn.style.display = 'none'; tvExitBtn.style.display = 'none'; tvIframeExitBtn.style.display = 'none'; fullscreenBtn.style.display = 'none';
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    const mainVideo = document.getElementById('video'); if (mainVideo && mainVideo.player) mainVideo.player.unload();
+    const mainPlayerAtExit = getMainPlayer(); if (mainPlayerAtExit) { try { mainPlayerAtExit.unload(); } catch (e) {} }
     exitingTv = false;
 }
 function handleMouseMove() {
@@ -1300,7 +1311,7 @@ function selectChannelFromList(index) {
 }
 function buildAudioList() {
     if (!tvPlayer) return;
-    const tracks = tvPlayer.getAudioLanguagesAndRoles(); tvAudioOverlay.innerHTML = '';
+    const tracks = tvPlayer.getAudioTracks(); tvAudioOverlay.innerHTML = '';
     if (tracks.length === 0) { tvAudioOverlay.innerHTML = '<div style="padding:10px;">Nessuna traccia audio alternativa</div>'; return; }
     tracks.forEach((track, idx) => {
         const item = document.createElement('div'); item.className = 'tv-audio-item'; item.dataset.index = idx;
@@ -1318,18 +1329,18 @@ function openAudioList() {
 function closeAudioList() { audioListOpen = false; tvAudioOverlay.classList.remove('active'); selectedAudioIndex = -1; }
 function selectAudioTrack(index) {
     if (!tvPlayer) return;
-    const tracks = tvPlayer.getAudioLanguagesAndRoles();
+    const tracks = tvPlayer.getAudioTracks();
     if (index >= 0 && index < tracks.length) {
-        tvPlayer.selectAudioLanguage(tracks[index].language);
+        try { tvPlayer.selectAudioTrack(tracks[index]); } catch (e) {}
         showOsd({ number: currentChannelIndex + 1, name: tvChannelListAll[currentChannelIndex]?.name || '', logo: tvChannelListAll[currentChannelIndex]?.logo || '', program: `Audio: ${tracks[index].label || tracks[index].language}`, time: '', progress: 0 });
     }
     closeAudioList();
 }
 function autoSelectItalianAudio() {
     if (!tvPlayer) return;
-    const tracks = tvPlayer.getAudioLanguagesAndRoles();
+    const tracks = tvPlayer.getAudioTracks();
     const italianTrack = tracks.find(t => t.language && (t.language.toLowerCase().startsWith('it') || t.language.toLowerCase() === 'ita') || (t.label && t.label.toLowerCase().includes('ital')));
-    if (italianTrack) { try { tvPlayer.selectAudioLanguage(italianTrack.language); } catch (e) {} }
+    if (italianTrack) { try { tvPlayer.selectAudioTrack(italianTrack); } catch (e) {} }
 }
 function loadChannelInTv(index) {
     const ch = tvChannelListAll[index]; if (!ch) return;
@@ -1359,10 +1370,9 @@ function loadChannelInTv(index) {
         return;
     }
     tvIframeHotspot.classList.remove('active'); tvIframeHotspot.style.display = 'none';
-    tvPlayer.configure({ drm: {} });
+    tvPlayer.configure({ drm: { clearKeys: {} } });
     if (ch.drm && Object.keys(ch.drm).length > 0) tvPlayer.configure({ drm: { clearKeys: ch.drm } });
-    if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) tvPlayer.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
-    else tvPlayer.configure({ streaming: { customHttpHeaders: {} } });
+    applyStreamHeaders(tvPlayer, ch.streamHeaders);
     tvPlayer.load(ch.url).then(() => {
         if (token !== channelLoadToken) return;
         if (tvPlayer.isLive()) { const seekRange = tvPlayer.seekRange(); if (seekRange && isFinite(seekRange.end)) tvPlayer.getMediaElement().currentTime = seekRange.end; }
@@ -1562,6 +1572,23 @@ function getKidKey(drm) {
     const entries = Object.entries(drm); if (entries.length === 0) return null;
     const [kid, key] = entries[0];
     return { kid, key };
+}
+
+// Applica gli header personalizzati dello stream (#KODIPROP stream_headers) tramite il
+// NetworkingEngine: la config "streaming.customHttpHeaders" usata in precedenza non e' una
+// opzione reale di Shaka e veniva silenziosamente ignorata. Nota: il browser non consente
+// di sovrascrivere header "vietati" come User-Agent o Referer.
+function applyStreamHeaders(player, headers) {
+    try {
+        const netEngine = player.getNetworkingEngine && player.getNetworkingEngine();
+        if (!netEngine) return;
+        if (player._shakaHeaderFilter) { try { netEngine.unregisterRequestFilter(player._shakaHeaderFilter); } catch (e) {} player._shakaHeaderFilter = null; }
+        const entries = Object.entries(headers || {});
+        if (entries.length === 0) return;
+        const filter = (type, request) => { for (const [hk, hv] of entries) { try { request.headers[hk] = hv; } catch (e) {} } };
+        netEngine.registerRequestFilter(filter);
+        player._shakaHeaderFilter = filter;
+    } catch (e) { console.warn('Impossibile applicare gli header dello stream:', e); }
 }
 
 // ============================================================
@@ -1769,7 +1796,8 @@ async function init(m3uContent) {
     const expiryDiv = document.getElementById('expiry-info');
     const playerContainer = document.querySelector('.player-container');
 
-    player.configure({ streaming: { jumpLargeGaps: true } });
+    // Nota: la config "streaming.jumpLargeGaps" non esiste piu' (i gap nei live vengono
+    // saltati automaticamente da Shaka), quindi la chiamata e' stata rimossa.
 
     function heartSVG() { return `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path class="heart-outline" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`; }
 
@@ -1808,13 +1836,12 @@ async function init(m3uContent) {
                 window.scrollTo({ top: 0, behavior: 'smooth' }); return;
             }
             player.configure({ drm: { clearKeys: ch.drm || {} } });
-            if (ch.streamHeaders && Object.keys(ch.streamHeaders).length > 0) player.configure({ streaming: { customHttpHeaders: ch.streamHeaders } });
-            else player.configure({ streaming: { customHttpHeaders: {} } });
+            applyStreamHeaders(player, ch.streamHeaders);
             player.load(ch.url).then(() => {
                 if (player.isLive()) { const seek = player.seekRange(); if (seek && isFinite(seek.end)) video.currentTime = seek.end; }
-                const tracks = player.getAudioLanguagesAndRoles();
+                const tracks = player.getAudioTracks();
                 const italianTrack = tracks.find(t => t.language && (t.language.toLowerCase().startsWith('it') || t.language.toLowerCase() === 'ita') || (t.label && t.label.toLowerCase().includes('ital')));
-                if (italianTrack) { try { player.selectAudioLanguage(italianTrack.language); } catch(e) {} }
+                if (italianTrack) { try { player.selectAudioTrack(italianTrack); } catch(e) {} }
             }).catch(err => { console.error('Errore player principale:', err); });
             window.scrollTo({ top: 0, behavior: 'smooth' });
         });
