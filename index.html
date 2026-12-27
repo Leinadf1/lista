@@ -1447,8 +1447,49 @@ function handleTvKeys(e) {
     if (keyCode === 178 || key === 'MediaStop') { if (tvPlayer) tvPlayer.unload(); return; }
     if (keyCode === 180 || key === 'MediaNextTrack') { changeChannel(1); return; }
     if (keyCode === 181 || key === 'MediaPrevTrack') { changeChannel(-1); return; }
-    if (keyCode === 417 || key === 'MediaFastForward') { if (tvPlayer) { const mediaElement = tvPlayer.getMediaElement(); if (mediaElement && isFinite(mediaElement.duration)) { mediaElement.currentTime = Math.min(mediaElement.currentTime + 10, mediaElement.duration - 1); showSeekBar(mediaElement.currentTime, mediaElement.duration); } } return; }
-    if (keyCode === 412 || key === 'MediaRewind') { if (tvPlayer) { const mediaElement = tvPlayer.getMediaElement(); if (mediaElement) { mediaElement.currentTime = Math.max(mediaElement.currentTime - 10, 0); showSeekBar(mediaElement.currentTime, mediaElement.duration); } } return; }
+    // --- FIX: fast-forward ora funziona anche su stream live (duration = Infinity) ---
+    if (keyCode === 417 || key === 'MediaFastForward') {
+        if (tvPlayer) {
+            const mediaElement = tvPlayer.getMediaElement();
+            if (mediaElement) {
+                let targetTime;
+                if (tvPlayer.isLive()) {
+                    // live: avanza dentro la DVR window fino al live edge
+                    const seekRange = tvPlayer.seekRange();
+                    if (seekRange && isFinite(seekRange.end)) {
+                        targetTime = Math.min(mediaElement.currentTime + 10, seekRange.end - 0.5);
+                    } else {
+                        targetTime = mediaElement.currentTime + 10;
+                    }
+                } else if (isFinite(mediaElement.duration)) {
+                    // VOD: limite = durata - 1s
+                    targetTime = Math.min(mediaElement.currentTime + 10, mediaElement.duration - 1);
+                } else {
+                    // fallback: nessun limite noto, avanza e basta
+                    targetTime = mediaElement.currentTime + 10;
+                }
+                mediaElement.currentTime = targetTime;
+                showSeekBar(mediaElement.currentTime, mediaElement.duration);
+            }
+        }
+        return;
+    }
+    // --- FIX: rewind rispetta l'inizio della DVR window in live ---
+    if (keyCode === 412 || key === 'MediaRewind') {
+        if (tvPlayer) {
+            const mediaElement = tvPlayer.getMediaElement();
+            if (mediaElement) {
+                let minTime = 0;
+                if (tvPlayer.isLive()) {
+                    const seekRange = tvPlayer.seekRange();
+                    if (seekRange && isFinite(seekRange.start)) minTime = seekRange.start;
+                }
+                mediaElement.currentTime = Math.max(mediaElement.currentTime - 10, minTime);
+                showSeekBar(mediaElement.currentTime, mediaElement.duration);
+            }
+        }
+        return;
+    }
     if (key === 'p' || key === 'P' || keyCode === 112 || key === 'F2') { toggleFavorite(currentChannelIndex); return; }
     if (key === 'i' || key === 'I' || keyCode === 113 || key === 'F1') { if (currentChannelIndex >= 0) { showOsdWithCurrentState(); } return; }
 }
